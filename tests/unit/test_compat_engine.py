@@ -29,7 +29,7 @@ def test_iq_quadrature(freq):
     q = analytic(e.probe("delayQ0")[FS // 2:FS])
     phase = np.degrees(np.angle(np.mean(q * np.conj(i))))
     ratio = np.abs(q).mean() / np.abs(i).mean()
-    assert abs(phase - 90.0) < 0.5        # Q eilt I um 90 Grad vor (gemessen)
+    assert abs(phase - 90.0) < 0.5        # Q leads I by 90 degrees (measured)
     assert abs(20 * np.log10(ratio)) < 0.5
 
 
@@ -56,7 +56,7 @@ def test_wgn_latency():
     imp = np.zeros(4096)
     imp[1000] = 0.5
     y = engine(channel="WGN", noise_enabled=False).process(imp)[:, 0]
-    # 4 Blöcke Graph-/Pufferlatenz + LP-Gruppenlaufzeit 59.5 + I-Delay 59
+    # 4 blocks graph/buffer latency + LP group delay 59.5 + I delay 59
     assert np.argmax(np.abs(y)) - 1000 == 630
 
 
@@ -120,7 +120,7 @@ def test_fade_bounded_at_minus_40():
     assert min(e.current_snr_db() for _ in [0]) >= -40
 
 
-# --- Mehrwege / Doppler -----------------------------------------------------------
+# --- Multipath / Doppler ----------------------------------------------------------
 @pytest.mark.parametrize("channel", ["MPG", "MPM", "MPP", "MPD"])
 def test_doppler_update_rate(channel):
     e = engine(channel=channel)
@@ -140,7 +140,7 @@ def test_mpg_tap_positions(paths, taps):
 def test_multipath_fading_varies_and_paths_independent():
     e = engine(channel="MPD", paths=4, noise_enabled=False)
     g = []
-    for _ in range(20000):  # direkt die Steuerlogik, ca. 156 s Kanalzeit
+    for _ in range(20000):  # drive the control logic directly, about 156 s of channel time
         e._doppler_update()
         m12, m34 = e.mix["mixIQ12"].multiplier, e.mix["mixIQ34"].multiplier
         g.append([m12[1], m12[0], m12[3], m12[2], m34[1], m34[0], m34[3], m34[2]])
@@ -179,7 +179,7 @@ def test_offset_path_level_matches_direct_path():
     assert abs(20 * np.log10(np.std(b) / np.std(a))) < 0.5
 
 
-# --- Reproduzierbarkeit / Blockgrößen ----------------------------------------------------
+# --- Reproducibility / block sizes -------------------------------------------------
 def _run(blocksize, cfg, x):
     e = CompatEngine(cfg)
     return np.concatenate([e.process(x[i:i + blocksize]) for i in range(0, len(x), blocksize)])
@@ -221,13 +221,13 @@ def test_original_startup_is_deterministic_and_cold():
     b = CompatEngine(cfg)
     x = tone(1500, 0.5)
     assert np.array_equal(a.process(x), b.process(x))
-    # kalte Gauß-FIRs: Pfadgewichte starten sehr klein
+    # cold Gaussian FIRs: path weights start very small
     cold = CompatEngine(cfg)
-    cold.process(np.zeros(128))  # erstes Doppler-Update an der ersten Blockgrenze
+    cold.process(np.zeros(128))  # first Doppler update at the first block boundary
     assert max(abs(v) for v in cold.mix["mixIQ12"].multiplier) < 100
 
 
-# --- Konfiguration --------------------------------------------------------------------------
+# --- Configuration -----------------------------------------------------------------------
 def test_apply_config_takes_effect_at_block_boundary():
     e = engine(channel="WGN", snr_db=10)
     gen = e.apply_config(e.config.with_changes(snr_db=-5))

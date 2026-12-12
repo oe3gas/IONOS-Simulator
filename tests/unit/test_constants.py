@@ -1,5 +1,5 @@
-"""Konstanten gegen Firmware und Teensy-Bibliothek (nur wenn das Referenzarchiv
-entpackt vorliegt: Umgebungsvariable IONOS_REF=Pfad/zu/HFSimulator-master)."""
+"""Constants against firmware and Teensy library (the firmware comparison needs the
+unpacked reference archive: environment variable IONOS_REF=path/to/HFSimulator-master)."""
 import os
 import re
 from pathlib import Path
@@ -33,7 +33,7 @@ def test_hilbert_is_antisymmetric_and_reversed():
     assert q[119] == int(dbl[0] * 33702) and q[0] == 0
 
 
-@pytest.mark.skipif(not REF, reason="Referenzarchiv nicht angegeben (IONOS_REF)")
+@pytest.mark.skipif(not REF, reason="reference archive not given (IONOS_REF)")
 def test_arrays_match_firmware():
     fw = (Path(REF) / "src/HFSim_BFD_2_06/HFSim_BFD_2_06.ino").read_text(errors="replace")
     for name, values in CONSTANTS["arrays"].items():

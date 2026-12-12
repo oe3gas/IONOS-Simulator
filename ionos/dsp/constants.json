@@ -5,7 +5,7 @@
   "firmware_sha256": "c115686967886f7b3005f947e71c74bf0aa1ecb35d8feced2a65aeabaa9eb812",
   "teensy_audio_library": "src/libraries/Audio (library.properties version=1.3)",
   "sine_table_source": "src/libraries/Audio/data_waveforms.c AudioWaveformSine[257]",
-  "licenses": "Firmware: MIT, Amateur Radio Safety Foundation, Inc.; Teensy Audio Library: MIT, Paul Stoffregen / PJRC. Siehe LICENSES/."
+  "licenses": "Firmware: MIT, Amateur Radio Safety Foundation, Inc.; Teensy Audio Library: MIT, Paul Stoffregen / PJRC. See LICENSES/."
  },
  "arrays": {
   "gaus_fir_coeffs": [
