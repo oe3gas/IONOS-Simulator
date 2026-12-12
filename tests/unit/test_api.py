@@ -134,3 +134,48 @@ def test_fresh_config_restarts_engine(client):
     time.sleep(0.5)
     route = client.get(V1 + "/status").json()["telemetry"]["routes"][0]
     assert route["applied_generation"] == route["requested_generation"]
+
+
+def test_lab_endpoints_with_fake_modem(tmp_path):
+    from ionos.api.lab import LabManager
+    app = create_app(LiveSession(), allowed_hosts={"testserver"}, lab=LabManager(tmp_path))
+    plan = {"modems": [{"name": "FAKE", "type": "fake", "time_scale": 500}], "control": {"type": "fake"},
+            "channels": ["WGN"], "snr_db": [30, -20], "seeds": [1], "payload_bytes": {"-20": 256, "30": 2048},
+            "settle_s": 0.2}
+    with TestClient(app) as c:
+        assert c.get(V1 + "/lab/plan/default").json()["snr_reference"] == "peak"
+        r = c.post(V1 + "/lab/plan/check", json={"plan": plan}).json()
+        assert r["runs"] == 2 and r["estimated_s"] >= 0
+        assert c.post(V1 + "/lab/plan/check", json={"plan": {"channels": ["XYZ"]}}).status_code == 422
+        assert c.post(V1 + "/lab/start", json={"plan": plan, "name": "../evil"}).status_code == 422
+        assert c.post(V1 + "/lab/start", json={"plan": plan, "name": "t1"}).status_code == 200
+        assert c.post(V1 + "/lab/start", json={"plan": plan, "name": "t2"}).status_code == 409
+        app.state.lab.wait(20)
+        st = c.get(V1 + "/lab/status").json()
+        assert st["state"] == "done" and st["progress"]["done"] == 2
+        assert c.get(V1 + "/lab/runs").json()["runs"][0] == {**c.get(V1 + "/lab/runs").json()["runs"][0],
+                                                              "name": "t1", "runs": 2}
+        res = c.get(V1 + "/lab/results", params={"name": "t1"}).json()
+        pts = res["channels"]["WGN"]["FAKE"]
+        assert [p["snr_db_3k"] for p in pts] == [30.0, -20.0] and pts[1]["done"] == 0
+        assert c.get(V1 + "/lab/results", params={"name": "none"}).status_code == 404
+        assert c.get(V1 + "/lab/report.pdf", params={"name": "t1"}).status_code == 404
+        pytest.importorskip("matplotlib")
+        assert c.post(V1 + "/lab/report", json={"name": "t1"}).status_code == 200
+        pdf = c.get(V1 + "/lab/report.pdf", params={"name": "t1"})
+        assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+        assert c.get("/lab").status_code == 200 and "test lab" in c.get("/lab").text
+
+
+def test_lab_stop_between_runs(tmp_path):
+    from ionos.api.lab import LabManager
+    lab = LabManager(tmp_path)
+    plan = {"modems": [{"name": "FAKE", "type": "fake", "time_scale": 100}], "control": {"type": "fake"},
+            "channels": ["WGN"], "snr_db": [30], "seeds": [1, 2, 3, 4, 5, 6], "payload_bytes": {"30": 1024},
+            "settle_s": 0.1}
+    lab.start(plan, "stopme")
+    time.sleep(0.3)
+    lab.stop()
+    lab.wait(30)
+    st = lab.status()
+    assert st["state"] == "stopped" and st["progress"]["done"] < 6

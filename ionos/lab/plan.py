@@ -130,11 +130,12 @@ class TestPlan:
     def estimated_duration_s(self, rate_bps: Optional[Dict[float, float]] = None) -> float:
         """Rough real-time estimate: connect + payload at an assumed rate (or the timeout) + settle."""
         total = 0.0
+        scale = {m.name: m.time_scale for m in self.modems}
         for r in self.runs():
             p = r["payload_bytes"]
             rate = (rate_bps or {}).get(float(r["snr_db"]))
             t = 20 + p / rate if rate else min(self.run_timeout(p), 30 + p / 300)
-            total += t + self.settle_s
+            total += (t + self.settle_s) / scale.get(r["modem"], 1.0)
         return total
 
     def to_dict(self) -> dict:

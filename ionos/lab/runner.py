@@ -130,6 +130,8 @@ class Runner:
         self.pair_factory = pair_factory
         self.peak: Optional[Dict[str, float]] = dict(plan.signal_peak_dbfs) if plan.signal_peak_dbfs else None
         self._fakes: List[object] = []
+        self.stop_requested = False     # set from another thread; checked between runs
+        self.progress = {"done": 0, "total": 0, "recorded": 0, "current": None}
 
     # ------------------------------------------------------------ results
     def done_keys(self) -> set:
@@ -205,11 +207,12 @@ class Runner:
         done = self.done_keys()
         todo = [r for r in p.runs() if run_key(r) not in done]
         self.log(f"{len(done)} runs already recorded, {len(todo)} to go")
+        self.progress.update(done=0, total=len(todo), recorded=len(done), current=None)
         count = 0
         try:
             for spec in p.modems:
                 runs = [r for r in todo if r["modem"] == spec.name]
-                if not runs:
+                if not runs or self.stop_requested:
                     continue
                 pair = self._make_pair(spec).open()
                 self.log(f"{spec.name}: TNC version {pair.version or 'unknown'}")
@@ -217,10 +220,12 @@ class Runner:
                     if p.snr_reference == "peak" and p.profile == "scientific" and self.peak is None:
                         self._calibrate(pair)
                     for r in runs:
-                        if limit is not None and count >= limit:
+                        if (limit is not None and count >= limit) or self.stop_requested:
                             return count
+                        self.progress["current"] = r
                         self._one(pair, spec, r, count, len(todo))
                         count += 1
+                        self.progress.update(done=count, current=None)
                         time.sleep(p.settle_s / spec.time_scale)
                 finally:
                     pair.close()

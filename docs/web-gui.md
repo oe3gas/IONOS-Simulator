@@ -73,3 +73,8 @@ curl -X POST http://127.0.0.1:8765/api/v1/start -H 'Content-Type: application/js
 
 Offline WAV page, test lab, presets, diagnostics and help pages from the specification follow in the
 next steps; until then use `ionos render`, `ionos sweep` and the documentation.
+
+## Test lab page
+
+`/lab` runs modem test plans (ARDOP over its TCP host interface) and shows bytes per minute versus SNR
+while they run, with a PDF report at the end. See `docs/modem-test.md`.

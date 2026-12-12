@@ -124,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--host", default="127.0.0.1", help="loopback address to bind (default 127.0.0.1)")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    sv.add_argument("--lab-dir", help="directory for test lab results (default ~/ionos-lab)")
     mt = sub.add_parser("modemtest", help="run a modem comparison test plan (ARDOP over its TCP host interface)")
     mt.add_argument("plan", nargs="?", help="test plan (JSON); see docs/modem-test.md")
     mt.add_argument("--out", default="modemtest-results", help="output directory (results.jsonl; resumes)")
@@ -194,7 +195,10 @@ def _serve(args) -> int:
         import threading
         import webbrowser
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
+    from .api.lab import LabManager
+    lab = LabManager(Path(args.lab_dir).expanduser() if args.lab_dir else None)
+    print(f"test lab results under {lab.root} (page {url}lab)")
+    uvicorn.run(create_app(lab=lab), host=args.host, port=args.port, log_level="warning")
     return 0
 
 

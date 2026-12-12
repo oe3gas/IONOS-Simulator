@@ -25,6 +25,8 @@ from ..control.models import CHANNELS, FM_DEVIATIONS_HZ, GAIN_LEVELS, RATES_HZ, 
 from ..control.standards import f1487_match
 from ..dsp.compat import CONSTANTS
 from ..dsp.scientific import PROFILE_PATHS
+from ..lab.plan import TestPlan
+from .lab import LabConflict, LabManager
 from .session import SIMULATED, LiveSession, SessionConflict, StartParams
 
 STATIC = Path(__file__).parent / "static"
@@ -65,12 +67,15 @@ def _host_ok(host: str, allowed: set) -> bool:
     return name in allowed
 
 
-def create_app(session: Optional[LiveSession] = None, allowed_hosts: Optional[set] = None) -> FastAPI:
+def create_app(session: Optional[LiveSession] = None, allowed_hosts: Optional[set] = None,
+               lab: Optional[LabManager] = None) -> FastAPI:
     session = session or LiveSession()
+    lab = lab or LabManager()
     allowed = set(allowed_hosts or LOOPBACK_NAMES)
     app = FastAPI(title="IONOS-Sim API", version=__version__, docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.session = session
+    app.state.lab = lab
 
     @app.middleware("http")
     async def loopback_only(request: Request, call_next):
@@ -223,10 +228,88 @@ def create_app(session: Optional[LiveSession] = None, allowed_hosts: Optional[se
         except (WebSocketDisconnect, RuntimeError):
             return
 
+    # ------------------------------------------------------------ test lab
+    def lab_error(e: Exception):
+        if isinstance(e, LabConflict):
+            code = 404 if e.code in ("no_results", "no_report") else 409
+            return HTTPException(status_code=code, detail={"code": e.code, "message": str(e)})
+        return bad(e)
+
+    async def json_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise bad(ValueError("body must be a JSON object"))
+        if not isinstance(body, dict):
+            raise bad(ValueError("body must be a JSON object"))
+        return body
+
+    @app.get("/api/v1/lab/plan/default")
+    def lab_default_plan():
+        return TestPlan().validate().to_dict()
+
+    @app.post("/api/v1/lab/plan/check")
+    async def lab_check(request: Request):
+        body = await json_body(request)
+        try:
+            return lab.check_plan(body.get("plan", body))
+        except (ConfigError, TypeError, ValueError) as e:
+            raise bad(e)
+
+    @app.post("/api/v1/lab/start")
+    async def lab_start(request: Request):
+        body = await json_body(request)
+        try:
+            lab.start(body.get("plan") or {}, body.get("name", ""))
+        except (ConfigError, TypeError, ValueError, LabConflict) as e:
+            raise lab_error(e)
+        return lab.status()
+
+    @app.post("/api/v1/lab/stop")
+    def lab_stop():
+        lab.stop()
+        return lab.status()
+
+    @app.get("/api/v1/lab/status")
+    def lab_status():
+        return lab.status()
+
+    @app.get("/api/v1/lab/runs")
+    def lab_runs():
+        return {"root": str(lab.root), "runs": lab.list_runs()}
+
+    @app.get("/api/v1/lab/results")
+    def lab_results(name: str):
+        try:
+            return lab.results(name)
+        except (ConfigError, LabConflict) as e:
+            raise lab_error(e)
+
+    @app.post("/api/v1/lab/report")
+    async def lab_report(request: Request):
+        body = await json_body(request)
+        try:
+            return lab.report(body.get("name", ""), title=str(body.get("title", "")), notes=str(body.get("notes", "")))
+        except (ConfigError, LabConflict) as e:
+            raise lab_error(e)
+        except Exception as e:  # noqa: BLE001 - matplotlib missing or no data
+            raise HTTPException(status_code=409, detail={"code": "report_failed", "message": str(e)})
+
+    @app.get("/api/v1/lab/report.pdf")
+    def lab_report_pdf(name: str):
+        try:
+            return FileResponse(lab.report_path(name), media_type="application/pdf", filename=f"{name}-report.pdf")
+        except (ConfigError, LabConflict) as e:
+            raise lab_error(e)
+
     # ------------------------------------------------------------ GUI
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/lab")
+    def lab_page():
+        return FileResponse(STATIC / "lab.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
