@@ -81,7 +81,8 @@ def test_runner_with_fake_modems_and_resume(tmp_path):
     ok = by[("WGN", 30, 1)]
     assert ok["outcome"] == "ok" and ok["complete"] and ok["bytes_delivered"] == 4096 and ok["bytes_per_min"] > 0
     assert ok["seed_b_to_a"] == 1001 and ok["snr_reference"] == "peak"
-    assert ok["session_s"] > ok["transfer_s"] > 0
+    # >=: on Windows the monotonic clock ticks every ~16 ms, so a fast fake disconnect can take 0 ticks
+    assert ok["session_s"] >= ok["transfer_s"] > 0
     bad = by[("MPP", -20, 2)]
     assert bad["outcome"] == "connect_failed" and bad["bytes_per_min"] == 0 and bad["session_s"] > 0
     assert (tmp_path / "calibration.json").exists() and (tmp_path / "plan.json").exists()
