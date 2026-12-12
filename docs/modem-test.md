@@ -2,8 +2,8 @@
 
 `ionos modemtest` measures the ARQ throughput of HF data modems through the simulator, run after run,
 for a grid of channels, SNR values and channel seeds. The results (one JSON line per run) are the input
-for the comparison report (`ionos report`, see below). ARDOP is supported first (TCP host interface);
-VARA follows.
+for the comparison report (`ionos report`, see below). Supported: ARDOP and VARA HF, both over their
+TCP host interfaces.
 
 ## What one run does
 
@@ -20,9 +20,25 @@ VARA follows.
    time for complete runs. Runs that fail to connect, lose the link or time out are recorded with their
    time and 0 B/min, so they count against the modem.
 
+While a transfer runs (the calibration too), a status line shows the phase (connecting / transfer), a
+progress bar (time against the connect limit, then bytes received against the payload), how often each
+TNC has transmitted (PTT) and the RMS levels at the input and output of both simulator channels:
+
+```
+connecting [######--------------] 38/120 s 38 s | tx A 3x B 0x | A->B in  -14.2 out  -26.9 dBFS | B->A in   ---  out   ---  dBFS
+```
+
+On a terminal the line is redrawn in place; otherwise (log file) it is printed every 15 s. The Test lab
+page shows the same line. "tx A 3x B 0x" with a level on A->B and none on B->A means that B does not
+hear A: check the A->B audio route and the levels. A failed connect names the same counts in its result
+message, and each result line has them as `ptt`.
+
 `results.jsonl` gets one line per run (outcome, connect/transfer/session time, bytes delivered, SNR set
 and measured per direction, peak levels used, modem version, UTC start time). Start the same command
 again with the same `--out` directory to continue after an interruption (Ctrl+C) or a `--limit`.
+If the directory holds results of a modem with the same name but another type or bandwidth (for example
+fake TNC results named "ARDOP" from a trial on the Test lab page), the test stops with an error instead
+of counting them as done; use a new directory.
 
 ## SNR reference: equal peak power
 
@@ -73,6 +89,38 @@ resampled. Then:
 The full default plan (4 channels × 9 SNR values × 6 seeds = 216 runs) takes many hours in real time.
 Start with fewer seeds and channels.
 
+### Linux: ALSA loopback instead of virtual cables
+
+Modems that exist only for Linux (for example Signum or opennmsmodem) can run in a Linux VM on a
+Windows PC, together with the simulator, so that the audio never leaves the VM. Four ALSA loopback cards
+take the place of the four cables:
+
+```bash
+sudo modprobe snd-aloop enable=1,1,1,1 index=4,5,6,7 id=Kabel1,Kabel2,Kabel3,Kabel4 pcm_substreams=1,1,1,1
+```
+
+On each card, what is played to device 0 comes out of device 1 (`hw:4,0` -> `hw:4,1`). A loopback card
+takes the rate and channel count of the program that opens it first, so give the modems fixed ALSA
+devices in `~/.asoundrc` (modem TX mono, modem RX stereo, both 44100 Hz; the simulator reads mono and
+writes stereo):
+
+```
+pcm.a_tx { type plug; slave { pcm "hw:4,0"; rate 44100; channels 1 } }
+pcm.a_rx { type plug; slave { pcm "hw:7,1"; rate 44100; channels 2 } }
+pcm.b_tx { type plug; slave { pcm "hw:6,0"; rate 44100; channels 1 } }
+pcm.b_rx { type plug; slave { pcm "hw:5,1"; rate 44100; channels 2 } }
+```
+
+Modem A then uses `a_rx`/`a_tx`, modem B `b_rx`/`b_tx` (ardopcf: `ardopcf 8515 a_rx a_tx`), and the plan
+uses `"control": {"type": "local", "devices": {"a_to_b": {"input": "hw:4,1", "output": "hw:5,0"},
+"b_to_a": {"input": "hw:6,1", "output": "hw:7,0"}}}`. The modems' own rate (12 kHz for ARDOP) is
+converted by ALSA on the modem side, as the Windows mixer does with virtual cables.
+
+Some newer distributions build PortAudio with a PulseAudio host API that fails to initialise when no
+PulseAudio server runs (`PulseAudio_Initialize: Can't connect to server`). An empty server that does not
+open any sound card is enough:
+`pulseaudio -n --daemonize=yes --exit-idle-time=-1 --load=module-native-protocol-unix`.
+
 ## Plan file
 
 ```json
@@ -95,6 +143,14 @@ Start with fewer seeds and channels.
 ```
 
 * `data_port` per endpoint defaults to port + 1.
+* VARA HF: `{"name": "VARA 2300", "type": "vara", "vara_bw": 2300, "a": {"port": 8300},
+  "b": {"port": 8310}}` (bandwidth 500, 2300 or 2750 Hz). Start two VARA HF instances with different
+  TCP ports in their settings, each on its own pair of virtual cables as above. VARA has no repeat count
+  in its CONNECT command; set the number of connect attempts in VARA. Unregistered VARA versions are
+  speed-limited: the version and registration messages VARA reports are stored with each run
+  (`modem_version`, `modem_registration`), check them before comparing.
+* To compare modems, list several modems in one plan (they run one after the other) or run separate
+  plans and give all result directories to `ionos report`.
 * `payload_bytes`: an SNR between two entries uses the lower entry.
 * `control`:
   * `{"type": "http", "a_to_b": URL, "b_to_a": URL}`: two running `ionos serve` instances (route 0).
@@ -149,6 +205,14 @@ One page per channel (A4 landscape) in `report.pdf`, the same pages as PNG and a
 Bytes per minute at a point = all bytes delivered / all session time of the runs at that point, so
 failed runs count against the modem. If the same run (modem, channel, paths, SNR, seed) appears in
 several result files, the later file wins, so a repeated run can replace an earlier one.
+
+## VARA HF host interface (what the tool uses)
+
+Command port (default 8300): `VERSION`, `MYCALL`, `BW500|BW2300|BW2750`, `COMPRESSION OFF`,
+`LISTEN ON|OFF`, `CONNECT <mycall> <target>`, `DISCONNECT`, `ABORT`, each ending in CR; asynchronous
+messages `CONNECTED <src> <dst> [<bw>]`, `DISCONNECTED`, `BUFFER <n>`, `PTT`, `BUSY`, `REGISTERED`,
+`OK`, `WRONG`. Data port (command port + 1): a plain byte stream in both directions. Not yet tested
+against a real VARA installation; please report differences.
 
 ## ARDOP host interface (what the tool uses)
 

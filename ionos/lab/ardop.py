@@ -191,6 +191,12 @@ class ArdopClient:
         line = self.wait_for("VERSION", 2.0)
         return line.split(None, 1)[1] if line and " " in line else None
 
+    def listen(self, on: bool) -> None:
+        self.send("LISTEN TRUE" if on else "LISTEN FALSE")
+
+    def call(self, mycall: str, target: str, repeats: int) -> None:
+        self.send(f"ARQCALL {target} {repeats}")
+
     def reset_link(self) -> None:
         """Ends any connection and clears buffers before a run."""
         self.send("ABORT")

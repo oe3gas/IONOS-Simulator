@@ -42,6 +42,10 @@ class ChannelControl:
         """Route telemetry: snr_measured_db, p_ref_dbfs, calibrated, clip counts, ..."""
         raise NotImplementedError
 
+    def levels(self, direction: str) -> dict:
+        """RMS level at the simulator input and output in dBFS (None = no signal or not known)."""
+        return {"in_dbfs": None, "out_dbfs": None}
+
     def describe(self) -> dict:
         return {"type": self.kind}
 
@@ -106,6 +110,10 @@ class HttpControl(ChannelControl):
         routes = tel.get("routes") or [{}]
         return routes[min(self.route, len(routes) - 1)]
 
+    def levels(self, direction: str) -> dict:
+        tel = self._call(direction, "GET", "/api/v1/status").get("telemetry") or {}
+        return _levels(tel)
+
     def describe(self) -> dict:
         return {"type": self.kind, **self.urls}
 
@@ -152,9 +160,19 @@ class LocalControl(ChannelControl):
         tel = self.sessions[direction].snapshot(spectrum=False).get("telemetry") or {}
         return (tel.get("routes") or [{}])[0]
 
+    def levels(self, direction: str) -> dict:
+        return _levels(self.sessions[direction].snapshot(spectrum=False).get("telemetry") or {})
+
     def describe(self) -> dict:
         return {"type": self.kind, "rate": self.params["a_to_b"].rate,
                 **{d: {"input": p.input_device, "output": p.output_device} for d, p in self.params.items()}}
+
+
+def _levels(tel: dict) -> dict:
+    def first(key):
+        v = tel.get(key) or [None]
+        return v[0] if isinstance(v, list) and v else None
+    return {"in_dbfs": first("input_rms_dbfs"), "out_dbfs": first("output_rms_dbfs")}
 
 
 def make_control(spec: dict, backend_factory=None) -> ChannelControl:

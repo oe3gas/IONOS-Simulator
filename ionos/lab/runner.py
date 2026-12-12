@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..control.standards import snr_ref_3khz
 from .ardop import ArdopClient, ModemError
+from .vara import VaraClient
 from .control import DIRECTIONS, ChannelControl, FakeControl, make_control
 from .plan import ModemSpec, TestPlan
 
@@ -37,17 +38,41 @@ def payload(n: int, seed: int) -> bytes:
     return bytes(out[:n])
 
 
+def _db(v) -> str:
+    return "  --- " if v is None else f"{v:6.1f}"
+
+
+def status_text(info: dict, levels: Dict[str, dict], width: int = 20) -> str:
+    """One status line for a running transfer: phase, progress bar, transmissions, levels."""
+    if info["phase"] == "transfer" and info["bytes_total"]:
+        frac = min(1.0, info["bytes_rx"] / info["bytes_total"])
+        what = f"{info['bytes_rx']}/{info['bytes_total']} B {100 * frac:3.0f}%"
+    else:
+        frac = min(1.0, info["elapsed_s"] / info["limit_s"]) if info["limit_s"] else 0.0
+        what = f"{info['elapsed_s']:.0f}/{info['limit_s']:.0f} s"
+    n = int(round(frac * width))
+    bar = "[" + "#" * n + "-" * (width - n) + "]"
+    ptt = info.get("ptt") or {}
+    lv = " | ".join(f"{label} in {_db((levels.get(d) or {}).get('in_dbfs'))} out {_db((levels.get(d) or {}).get('out_dbfs'))} dBFS"
+                    for d, label in (("a_to_b", "A->B"), ("b_to_a", "B->A")))
+    return (f"{info['phase']:<10} {bar} {what} {info['elapsed_s']:.0f} s | "
+            f"tx A {ptt.get('a', 0)}x B {ptt.get('b', 0)}x | {lv}")
+
+
 def run_key(r: dict) -> tuple:
     return (r["modem"], r["channel"], int(r["paths"]), float(r["snr_db"]), int(r["seed"]))
 
 
-class ArdopPair:
-    """Two ARDOP TNCs, A calls and sends, B listens and receives."""
+class ModemPair:
+    """Two modems (ARDOP or VARA host interface), A calls and sends, B listens and receives."""
 
     def __init__(self, spec: ModemSpec, a: Optional[ArdopClient] = None, b: Optional[ArdopClient] = None):
         self.spec = spec
-        self.a = a or ArdopClient(spec.a.host, spec.a.port, spec.a.data_port, name=f"{spec.name} A")
-        self.b = b or ArdopClient(spec.b.host, spec.b.port, spec.b.data_port, name=f"{spec.name} B")
+        vara = spec.type == "vara" or (spec.type == "fake" and spec.fake_protocol == "vara")
+        cls = VaraClient if vara else ArdopClient
+        self.a = a or cls(spec.a.host, spec.a.port, spec.a.data_port, name=f"{spec.name} A")
+        self.b = b or cls(spec.b.host, spec.b.port, spec.b.data_port, name=f"{spec.name} B")
+        self.bandwidth = spec.vara_bw if vara else spec.arqbw
         self.version: Optional[str] = None
         self.scale = spec.time_scale
 
@@ -55,8 +80,8 @@ class ArdopPair:
         self.a.open()
         self.b.open()
         s = self.spec
-        self.version = self.a.setup(s.call_a, s.arqbw, s.arq_timeout_s, listen=False)
-        self.b.setup(s.call_b, s.arqbw, s.arq_timeout_s, listen=True)
+        self.version = self.a.setup(s.call_a, self.bandwidth, s.arq_timeout_s, listen=False)
+        self.b.setup(s.call_b, self.bandwidth, s.arq_timeout_s, listen=True)
         return self
 
     def close(self) -> None:
@@ -67,20 +92,66 @@ class ArdopPair:
                 pass
             c.close()
 
-    def run_transfer(self, data: bytes, connect_timeout_s: float, run_timeout_s: float) -> dict:
-        """One ARQ transfer A -> B. Times in the result are modem (real-time) seconds."""
+    @property
+    def registration(self) -> Optional[str]:
+        return getattr(self.a, "registration", None)
+
+    def transmissions(self, since: float) -> Dict[str, int]:
+        """How often each TNC keyed its transmitter (PTT on) since `since` (time.monotonic())."""
+        def count(c) -> int:
+            n = 0
+            for t, line in list(c.events.log):
+                u = line.upper()
+                if t >= since and u.startswith("PTT") and ("TRUE" in u or u.endswith(" ON")):
+                    n += 1
+            return n
+        return {"a": count(self.a), "b": count(self.b)}
+
+    def run_transfer(self, data: bytes, connect_timeout_s: float, run_timeout_s: float,
+                     progress: Optional[Callable[[dict], None]] = None, interval_s: float = 1.0) -> dict:
+        """One ARQ transfer A -> B. Times in the result are modem (real-time) seconds.
+
+        `progress` (optional) is called about every `interval_s` with the phase
+        (connecting / transfer), the elapsed time and limit, the bytes received
+        by B, the TNC states and how often each TNC has transmitted so far.
+        """
         a, b, sc = self.a, self.b, self.scale
         a.reset_link()
         b.reset_link()
-        b.send("LISTEN TRUE")
+        b.listen(True)
         t0 = time.monotonic()
         res = {"outcome": "ok", "connect_s": None, "transfer_s": None, "bytes_sent": len(data),
                "bytes_delivered": 0, "complete": False, "bandwidth_hz": None, "message": ""}
-        a.send(f"ARQCALL {self.spec.call_b} {self.spec.call_repeats}")
-        line = a.wait_for(("CONNECTED", "DISCONNECTED", "REJECTED", "STATUS CONNECT TO"), connect_timeout_s / sc)
+        last = [0.0]
+
+        def report(phase: str, limit_s: float, force: bool = False) -> None:
+            now = time.monotonic()
+            if progress is None or (not force and now - last[0] < interval_s / sc):
+                return
+            last[0] = now
+            progress({"phase": phase, "elapsed_s": (now - t0) * sc, "limit_s": limit_s,
+                      "bytes_rx": b.rx_len(), "bytes_total": len(data),
+                      "state_a": getattr(a, "state", "?"), "state_b": getattr(b, "state", "?"),
+                      "ptt": self.transmissions(t0)})
+
+        a.call(self.spec.call_a, self.spec.call_b, self.spec.call_repeats)
+        keys = ("CONNECTED", "DISCONNECTED", "REJECTED", "STATUS CONNECT TO")
+        connect_end = t0 + connect_timeout_s / sc
+        line = None
+        report("connecting", connect_timeout_s, force=True)
+        while line is None and time.monotonic() < connect_end:
+            line = a.wait_for(keys, min(interval_s / sc, max(0.0, connect_end - time.monotonic())))
+            report("connecting", connect_timeout_s)
+        res["ptt"] = self.transmissions(t0)
         if not line or not line.upper().startswith("CONNECTED"):
             a.send("ABORT")
-            res.update(outcome="connect_failed", message=line or "no answer within the connect time limit",
+            ptt = res["ptt"]
+            hint = (f"A transmitted {ptt['a']}x, B transmitted {ptt['b']}x"
+                    + ("; B never answered, so B probably does not hear A (check A->B audio and levels)"
+                       if ptt["a"] and not ptt["b"] else "")
+                    + ("; A never transmitted (check the TNC A set-up)" if not ptt["a"] else ""))
+            res.update(outcome="connect_failed",
+                       message=(line or "no answer within the connect time limit") + f" ({hint})",
                        session_s=(time.monotonic() - t0) * sc)
             return res
         t_conn = time.monotonic()
@@ -89,6 +160,7 @@ class ArdopPair:
         a.send_data(data)
         deadline = t0 + run_timeout_s / sc
         while True:
+            report("transfer", run_timeout_s)
             if b.rx_len() >= len(data):
                 break
             if a.connected_to is None:
@@ -107,6 +179,7 @@ class ArdopPair:
         else:
             a.send("ABORT")
         res["session_s"] = (time.monotonic() - t0) * sc
+        res["ptt"] = self.transmissions(t0)
         rx = b.take_rx()
         good = 0
         for x, y in zip(rx, data):
@@ -120,9 +193,13 @@ class ArdopPair:
         return res
 
 
+ArdopPair = ModemPair   # name of the first version
+
+
 class Runner:
     def __init__(self, plan: TestPlan, outdir, control: Optional[ChannelControl] = None,
-                 log: Callable[[str], None] = print, pair_factory=None):
+                 log: Callable[[str], None] = print, pair_factory=None,
+                 live: Optional[Callable[[str], None]] = None):
         self.plan = plan
         self.out = Path(outdir)
         self.control = control
@@ -131,7 +208,8 @@ class Runner:
         self.peak: Optional[Dict[str, float]] = dict(plan.signal_peak_dbfs) if plan.signal_peak_dbfs else None
         self._fakes: List[object] = []
         self.stop_requested = False     # set from another thread; checked between runs
-        self.progress = {"done": 0, "total": 0, "recorded": 0, "current": None}
+        self.live = live                # status line writer (CLI); the GUI reads progress["status"]
+        self.progress = {"done": 0, "total": 0, "recorded": 0, "current": None, "status": None}
 
     # ------------------------------------------------------------ results
     def done_keys(self) -> set:
@@ -147,12 +225,51 @@ class Runner:
                     pass
         return keys
 
+    def check_existing(self) -> None:
+        """Refuses to continue in a directory whose results come from another modem type or bandwidth.
+
+        Resuming skips runs already in results.jsonl; results of, say, the fake
+        TNC must not count as ARDOP runs just because the run keys match.
+        """
+        f = self.out / RESULTS
+        if not f.exists():
+            return
+        want = {s.name: (s.type, str(s.vara_bw if s.type == "vara" else s.arqbw)) for s in self.plan.modems}
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("modem") not in want:
+                continue
+            typ, bw = want[r["modem"]]
+            if r.get("modem_type") not in (None, typ) or r.get("modem_bandwidth") not in (None, bw):
+                raise ModemError(
+                    f"{f} line {n}: results of modem {r['modem']!r} with type {r.get('modem_type')!r}, "
+                    f"bandwidth {r.get('modem_bandwidth')!r}, but the plan has type {typ!r}, bandwidth {bw!r}. "
+                    "Use a new output directory (or delete the old results).")
+
+    def _status(self, info: dict) -> None:
+        try:
+            levels = {d: self.control.levels(d) for d in DIRECTIONS}
+        except Exception:   # a status read must never stop a run
+            levels = {}
+        text = status_text(info, levels)
+        self.progress["status"] = {**info, "levels": levels, "text": text}
+        if self.live:
+            self.live(text)
+
+    def _end_status(self) -> None:
+        self.progress["status"] = None
+        if self.live:
+            self.live(None)
+
     def _append(self, row: dict) -> None:
         with open(self.out / RESULTS, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
 
     # ------------------------------------------------------------ setup
-    def _make_pair(self, spec: ModemSpec) -> ArdopPair:
+    def _make_pair(self, spec: ModemSpec) -> ModemPair:
         if self.pair_factory:
             return self.pair_factory(spec, self.control)
         if spec.type == "fake":
@@ -162,10 +279,10 @@ class Runner:
             def quality(direction):
                 cfg = ctl.configs.get(direction) if isinstance(ctl, FakeControl) else None
                 return (cfg.channel, snr_ref_3khz(cfg.snr_db, cfg.bandwidth_hz)) if cfg else None
-            fake = FakeArdopPair(quality, time_scale=spec.time_scale)
+            fake = FakeArdopPair(quality, time_scale=spec.time_scale, protocol=spec.fake_protocol)
             self._fakes.append(fake)
             spec = ModemSpec(**{**vars(spec), "a": fake.a.endpoint, "b": fake.b.endpoint})
-        return ArdopPair(spec)
+        return ModemPair(spec)
 
     def _configure(self, channel: str, snr: float, seed: int) -> None:
         p = self.plan
@@ -173,7 +290,7 @@ class Runner:
             s = seed if d == "a_to_b" else seed + p.reverse_seed_offset
             self.control.configure(d, p.channel_config(channel, snr, s, (self.peak or {}).get(d)))
 
-    def _calibrate(self, pair: ArdopPair) -> None:
+    def _calibrate(self, pair: ModemPair) -> None:
         """Measures the modems' peak level once (auto calibration on a short transfer at high SNR)."""
         f = self.out / CALIBRATION
         if f.exists():
@@ -183,7 +300,8 @@ class Runner:
         p = self.plan
         self.log("calibrating the peak level of both modems (short transfer at the highest SNR) ...")
         self._configure(p.channels[0], max(p.snr_db), p.seeds[0])
-        res = pair.run_transfer(payload(1024, 0), p.connect_timeout_s, p.run_timeout(1024))
+        res = pair.run_transfer(payload(1024, 0), p.connect_timeout_s, p.run_timeout(1024), progress=self._status)
+        self._end_status()
         peak = {}
         for d in DIRECTIONS:
             st = self.control.status(d)
@@ -200,6 +318,7 @@ class Runner:
     def run(self, limit: Optional[int] = None) -> int:
         p = self.plan
         self.out.mkdir(parents=True, exist_ok=True)
+        self.check_existing()
         (self.out / "plan.json").write_text(json.dumps(p.to_dict(), indent=2), encoding="utf-8")
         if self.control is None:
             self.control = make_control(p.control)
@@ -235,14 +354,16 @@ class Runner:
                 f.close()
         return count
 
-    def _one(self, pair: ArdopPair, spec: ModemSpec, r: dict, i: int, total: int) -> None:
+    def _one(self, pair: ModemPair, spec: ModemSpec, r: dict, i: int, total: int) -> None:
         p = self.plan
         self._configure(r["channel"], r["snr_db"], r["seed"])
         started = _now()
         res = pair.run_transfer(payload(r["payload_bytes"], r["seed"]), p.connect_timeout_s,
-                                p.run_timeout(r["payload_bytes"]))
+                                p.run_timeout(r["payload_bytes"]), progress=self._status)
+        self._end_status()
         st = {d: self.control.status(d) for d in DIRECTIONS}
         row = {**r, **res, "started_at": started, "modem_type": spec.type, "modem_version": pair.version,
+               "modem_bandwidth": str(pair.bandwidth), "modem_registration": pair.registration,
                "snr_reference": p.snr_reference, "bandwidth_hz_sim": p.bandwidth_hz, "profile": p.profile,
                "snr_db_3k": snr_ref_3khz(r["snr_db"], p.bandwidth_hz),
                "seed_b_to_a": r["seed"] + p.reverse_seed_offset,
