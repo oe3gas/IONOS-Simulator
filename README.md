@@ -1,17 +1,18 @@
 # IONOS-Sim
 
 Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing.
-Status: steps 1–5 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
+Status: steps 1–5 and the first part of step 6 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
 in the profiles **IONOS Compatibility** (bit-level emulation of the Teensy firmware) and **Scientific Watterson**
 (physically normalized float64 model, see `docs/scientific-profile.md`), and the offline command line tool
 (`ionos render`, `ionos sweep`, see `docs/offline-cli.md`) and live audio through a sound card or virtual
-audio cable (`ionos live`, see `docs/live-audio.md`). No API or GUI yet.
+audio cable (`ionos live`, see `docs/live-audio.md`), and a local web GUI with REST/WebSocket API
+(`ionos serve`, see `docs/web-gui.md`).
 
 ## Installation (development)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"          # add ,audio for live audio: pip install -e ".[dev,audio]"
+pip install -e ".[dev]"          # live audio and GUI: pip install -e ".[dev,audio,gui]"
 python -m pytest -q
 # optionally including the comparison against the firmware:
 IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
@@ -25,6 +26,7 @@ ionos sweep  --input modem_tx.wav --outdir results/ --snr -10:30:2 --channels WG
 ionos devices
 ionos live --device "CABLE" --channel MPM --snr 10 --unmute      # modem A -> channel -> modem B
 ionos live --simulate --test-tone 1000 --duration 5             # no hardware needed
+ionos serve                                                     # web GUI on http://127.0.0.1:8765/
 ```
 
 ## Python example
@@ -61,6 +63,7 @@ Channels: WGN, MPG, MPM, MPP, MPD; 2/4 paths; 3000/6000 Hz; SNR −40…+40 dB; 
 * `ionos/dsp/constants.json`: coefficients from firmware and library (`tools/extract_constants.py`)
 * `ionos/dsp/resample.py`: stateful band-limited resampler
 * `ionos/offline/`: WAV I/O and the render/sweep runner; `ionos/cli.py`: command line
+* `ionos/api/`: FastAPI app, live session, web GUI (`static/`); `ionos/control/flow.py`: signal-flow description
 * `ionos/audio/`: live audio (ring buffers, DSP worker, PortAudio backend, simulated backend, session)
 * `ionos/control/models.py`: validated configuration
 * `docs/adr/0001-…`: architecture decisions; `docs/compat-deviations.md`: sources, measurements, known

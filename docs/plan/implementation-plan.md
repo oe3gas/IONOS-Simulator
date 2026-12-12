@@ -12,7 +12,8 @@ Created 2026-12-12; step 8 added 2026-12-12.
 | 3. "Scientific Watterson" profile | done (PR 2) |
 | 4. Offline tool | done (PR 3) |
 | 5. Live audio | done (PR 4) |
-| 6–8 | open |
+| 6. API and web GUI | part 1 (live page, API) in PR 6 |
+| 7–8 | open |
 
 ## Steps
 

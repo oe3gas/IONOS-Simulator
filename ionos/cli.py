@@ -117,8 +117,31 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--no-commands", action="store_true", help="do not read commands from stdin")
     lv.add_argument("--simulate", action="store_true",
                     help="no audio hardware: drive the pipeline with a simulated device (silence/tone)")
+    sv = sub.add_parser("serve", help="start the local web GUI and API (needs the 'gui' extra)")
+    sv.add_argument("--host", default="127.0.0.1", help="loopback address to bind (default 127.0.0.1)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--no-browser", action="store_true", help="do not open the browser")
     sub.add_parser("version", help="print the software version")
     return ap
+
+
+def _serve(args) -> int:
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        raise ConfigError("the GUI/API listens on the loopback interface only (127.0.0.1, localhost, ::1); "
+                          "LAN access needs authentication and TLS, which are not implemented")
+    try:
+        import uvicorn
+        from .api.app import create_app
+    except ImportError as e:
+        raise ConfigError(f"the GUI needs FastAPI and Uvicorn: pip install \"ionos-sim[gui]\" ({e})") from e
+    url = f"http://{'[::1]' if args.host == '::1' else args.host}:{args.port}/"
+    print(f"IONOS-Sim GUI on {url} (Ctrl-C to stop)")
+    if not args.no_browser:
+        import threading
+        import webbrowser
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
+    return 0
 
 
 def _devices(args) -> int:
@@ -176,6 +199,12 @@ def main(argv=None) -> int:
     if args.cmd == "version":
         print(f"ionos-sim {__version__}")
         return 0
+    if args.cmd == "serve":
+        try:
+            return _serve(args)
+        except ConfigError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     if args.cmd in ("devices", "live"):
         from .audio.backend import AudioBackendError
         try:
