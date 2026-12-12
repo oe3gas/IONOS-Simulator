@@ -140,7 +140,7 @@ def create_app(session: Optional[LiveSession] = None, allowed_hosts: Optional[se
             raise bad(e)
 
     @app.put("/api/v1/config")
-    async def put_config(request: Request, route: int = 0):
+    async def put_config(request: Request, route: int = 0, fresh: bool = False):
         try:
             body = await request.json()
         except ValueError:
@@ -148,7 +148,7 @@ def create_app(session: Optional[LiveSession] = None, allowed_hosts: Optional[se
         if not isinstance(body, dict):
             raise bad(ValueError("body must be a JSON object"))
         try:
-            session.set_config(route, body)
+            session.set_config(route, body, fresh=fresh)
         except (ConfigError, TypeError) as e:
             raise bad(e)
         return cfg_response(route)

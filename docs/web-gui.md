@@ -45,7 +45,7 @@ Interactive documentation: `http://127.0.0.1:8765/api/docs`.
 | `GET /version`, `/options`, `/channels` | software version, value sets, channel catalogue with F.1487 relation |
 | `GET /devices` | audio devices (and the simulated device); explains a missing PortAudio |
 | `GET /rates?rate=48000` | resampling check for a device rate |
-| `GET /config?route=0`, `PUT /config?route=0` | read / change the configuration (partial JSON, validated as a whole; 422 if invalid) |
+| `GET /config?route=0`, `PUT /config?route=0` | read / change the configuration (partial JSON, validated as a whole; 422 if invalid); `&fresh=true` restarts the engine from its seed (used by `ionos modemtest`) |
 | `GET /flow?route=0` | signal-flow description of the configuration |
 | `POST /start` | `{input_device, output_device, rate, block_size, routing, allow_resample, latency}`; 409 if running or resampling not approved, 503 for device errors |
 | `POST /stop`, `/reset`, `/mute {muted}`, `/tone {hz}` | session control |

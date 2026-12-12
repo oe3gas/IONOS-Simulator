@@ -1,0 +1,141 @@
+# Modem test lab: `ionos modemtest`
+
+`ionos modemtest` measures the ARQ throughput of HF data modems through the simulator, run after run,
+for a grid of channels, SNR values and channel seeds. The results (one JSON line per run) are the input
+for the comparison report (`ionos report`, see below). ARDOP is supported first (TCP host interface);
+VARA follows.
+
+## What one run does
+
+1. Both one-way channels get the run's channel (WGN, MPG, ...), SNR and seed. The B→A channel uses
+   seed + `reverse_seed_offset` (default 1000), so the two directions fade independently. Both engines
+   restart from their seed, so a run can be repeated exactly.
+2. Both TNCs are reset (`ABORT`, `PURGEBUFFER`); B listens, A calls B (`ARQCALL TEST2 5`).
+3. After `CONNECTED`, A sends the payload. Its size grows with the SNR (default 256 B at −10/−5 dB up
+   to 64 KB at 30 dB), so that runs at high SNR are long enough to measure and runs at low SNR still end.
+4. The run ends when B has received the whole payload, the link drops, or the run time limit is
+   reached (`run_timeout_base_s + payload / run_timeout_min_rate_bps`, default 120 s + payload / 40 B/s).
+   A then disconnects.
+5. The session time runs from `ARQCALL` to `DISCONNECTED`. Bytes per minute = payload × 60 / session
+   time for complete runs. Runs that fail to connect, lose the link or time out are recorded with their
+   time and 0 B/min, so they count against the modem.
+
+`results.jsonl` gets one line per run (outcome, connect/transfer/session time, bytes delivered, SNR set
+and measured per direction, peak levels used, modem version, UTC start time). Start the same command
+again with the same `--out` directory to continue after an interruption (Ctrl+C) or a `--limit`.
+
+## SNR reference: equal peak power
+
+The default plan uses the Scientific profile with `snr_reference = "peak"`: the SNR refers to the power
+of a sine with the modem's peak amplitude (A²/2), not to the modem's average power. Modems with a high
+crest factor are not favoured; this is the "equal peak power" convention of common modem comparisons.
+The SNR is set in the simulator bandwidth (default 3000 Hz, which is also the report's reference).
+
+Before the first run, a short calibration transfer at the highest SNR measures the peak level of both
+modems; the levels are stored in `calibration.json` and fixed for all runs. Keep the modem drive levels
+unchanged during a test. To give the levels yourself, set `signal_peak_dbfs` in the plan
+(`{"a_to_b": -6.0, "b_to_a": -6.0}`) or edit `calibration.json`.
+
+## Set-up
+
+Do not connect the modems to a radio during a test.
+
+```
+ARDOP A --TX--> cable 1 --> simulator A->B --> cable 2 --RX--> ARDOP B
+ARDOP A <--RX-- cable 4 <-- simulator B->A <-- cable 3 <--TX-- ARDOP B
+```
+
+You need four virtual audio cables (for example VB-Audio Virtual Cable A+B and C+D on Windows,
+PipeWire/PulseAudio null sinks on Linux, BlackHole on macOS), all at 44100 Hz, so that nothing is
+resampled. Then:
+
+1. Start two ARDOP TNCs with their host interfaces on different ports, e.g. A on 8515 (data 8516) and
+   B on 8517 (data 8518), A with capture = cable 4 and playback = cable 1, B with capture = cable 2 and
+   playback = cable 3. The command line differs between ardopc, ardopcf and ARDOP_Win; see their
+   documentation. No other program (Winlink Express, Pat, ...) may be connected to these TNCs.
+2. Start two simulator instances, one per direction, and in each web GUI choose the devices, routing
+   "L" and press Start:
+   ```bash
+   ionos serve --port 8765        # A->B: input cable 1, output cable 2
+   ionos serve --port 8766        # B->A: input cable 3, output cable 4
+   ```
+   The test unmutes the outputs and sets channel, SNR and seed through the local API.
+   Alternatively the test process can run both channels itself (`"control": {"type": "local", ...}`,
+   below); then no `ionos serve` is needed.
+3. Write a plan and check it:
+   ```bash
+   ionos modemtest --init plan.json          # example plan with all fields
+   ionos modemtest plan.json --dry-run       # lists the runs and a rough duration
+   ionos modemtest plan.json --out results/  # runs (resumable)
+   ionos modemtest plan.json --out results/ --limit 5   # a short trial first
+   ```
+
+The full default plan (4 channels × 9 SNR values × 6 seeds = 216 runs) takes many hours in real time.
+Start with fewer seeds and channels.
+
+## Plan file
+
+```json
+{
+  "title": "ARDOP 2000 Hz, equal peak power",
+  "modems": [{"name": "ARDOP", "type": "ardop",
+              "a": {"host": "127.0.0.1", "port": 8515}, "b": {"host": "127.0.0.1", "port": 8517},
+              "call_a": "TEST1", "call_b": "TEST2", "arqbw": "2000MAX", "call_repeats": 5,
+              "arq_timeout_s": 120}],
+  "control": {"type": "http", "a_to_b": "http://127.0.0.1:8765", "b_to_a": "http://127.0.0.1:8766"},
+  "channels": ["WGN", "MPG", "MPM", "MPP"],
+  "snr_db": [30, 25, 20, 15, 10, 5, 0, -5, -10],
+  "seeds": [1, 2, 3, 4, 5, 6],
+  "paths": 2, "bandwidth_hz": 3000, "profile": "scientific", "snr_reference": "peak",
+  "payload_bytes": {"-10": 256, "-5": 256, "0": 2048, "5": 4096, "10": 8192, "15": 16384,
+                    "20": 32768, "25": 49152, "30": 65536},
+  "connect_timeout_s": 120, "run_timeout_base_s": 120, "run_timeout_min_rate_bps": 40,
+  "settle_s": 3, "reverse_seed_offset": 1000, "signal_peak_dbfs": null
+}
+```
+
+* `data_port` per endpoint defaults to port + 1.
+* `payload_bytes`: an SNR between two entries uses the lower entry.
+* `control`:
+  * `{"type": "http", "a_to_b": URL, "b_to_a": URL}`: two running `ionos serve` instances (route 0).
+  * `{"type": "local", "devices": {"a_to_b": {"input": "CABLE-A Output", "output": "CABLE-B Input"},
+    "b_to_a": {...}}, "rate": 44100}`: two channels inside the test process; device names as listed by
+    `ionos devices`. `"allow_resample": true` is needed if the devices do not run at 44100 Hz.
+  * `{"type": "fake"}` with a modem `{"type": "fake", "time_scale": 200}`: no audio and no modem
+    software; a built-in fake TNC pair speaks the ARDOP host protocol with an invented throughput
+    curve, faster than real time. For trying the tool and for the automated tests only; its numbers
+    say nothing about ARDOP.
+
+## Report: `ionos report`
+
+```bash
+pip install -e ".[report]"        # matplotlib
+ionos report results/ --out report/ --title "ARDOP 2000 Hz" \
+    --label "ARDOP=ARDOP 2000MAX" --note "ARDOP drive level -6 dBFS peak"
+ionos report ardop-results/ vara-results/ --out compare/      # several result directories
+```
+
+One page per channel (A4 landscape) in `report.pdf`, the same pages as PNG and all points in
+`summary.csv`. Each page has:
+
+* a plot of bytes per minute versus SNR in 3 kHz, one line per modem (up to four, each with its own
+  colour, line style and marker), high SNR on the left;
+* a table with B/min per SNR, the ratio of the first modem to each other modem, and "runs done"
+  (complete transfers / runs);
+* a footnote with the conditions: modem versions and channel seeds, profile, number of paths and the
+  ITU-R F.1487 match (MPD and the 4-path variants are marked as IONOS-specific), simulator bandwidth,
+  SNR reference (equal peak or average power), the B/min definition and the payload table.
+
+Bytes per minute at a point = all bytes delivered / all session time of the runs at that point, so
+failed runs count against the modem. If the same run (modem, channel, paths, SNR, seed) appears in
+several result files, the later file wins, so a repeated run can replace an earlier one.
+
+## ARDOP host interface (what the tool uses)
+
+Command port: ASCII commands ending in CR (`INITIALIZE`, `MYCALL`, `PROTOCOLMODE ARQ`, `ARQBW`,
+`ARQTIMEOUT`, `LISTEN`, `ARQCALL`, `DISCONNECT`, `ABORT`, `PURGEBUFFER`, `VERSION`) and asynchronous
+messages (`CONNECTED <call> <bw>`, `DISCONNECTED`, `BUFFER <n>`, `NEWSTATE`, `STATUS ...`). Data port:
+host → TNC frames are a 2-byte big-endian length and the data; TNC → host frames are a 2-byte length,
+a 3-character type (`ARQ`, `FEC`, `IDF`, `ERR`) and the data. Reference: the ARDOP TNC Host Mode
+Interface Specification (Winlink) and the wl2k-go implementation. Not yet tested against a real ARDOP
+build; please report differences.

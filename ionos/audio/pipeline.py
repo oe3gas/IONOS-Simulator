@@ -108,8 +108,11 @@ class _RouteRuntime:
         # for the spectrum display; read by the telemetry thread, written by the worker
         self.tap_in = np.zeros(self.TAP)
         self.tap_out = np.zeros(self.TAP)
+        self.next_engine = None
 
     def process(self, block: np.ndarray, n_out: int) -> np.ndarray:
+        if self.next_engine is not None:
+            self.engine, self.next_engine = self.next_engine, None
         r = self.route
         if r.inputs == "L":
             src = [block[:, 0], None]
@@ -256,13 +259,25 @@ class LivePipeline:
             self._thread = None
 
     # ------------------------------------------------------------ control
-    def apply_config(self, route_index: int, config: ChannelConfig) -> int:
-        """Hands a new configuration to one route; the engine applies it at its next block."""
+    def apply_config(self, route_index: int, config: ChannelConfig, fresh: bool = False) -> int:
+        """Hands a new configuration to one route; the engine applies it at its next block.
+        fresh=True starts a new engine (fading realisation from the seed, new calibration),
+        as the modem test lab does before every run."""
         rt = self._rt[route_index]
         config.validate()
-        gen = rt.engine.apply_config(config)
+        old = rt.route.config
+        if fresh or config.profile != old.profile or config.seed != old.seed:
+            # a new profile or seed needs a fresh engine (new fading realisation); the worker
+            # swaps it in at the next block boundary
+            gen = rt.engine.requested_generation + 1
+            new = create_engine(config)
+            new.requested_generation = new.applied_generation = gen
+            rt.engine.requested_generation = gen
+            rt.next_engine = new
+        else:
+            gen = rt.engine.apply_config(config)
+            rt.engine.reset_meter()   # measured SNR then refers to the new setting
         rt.route.config = config
-        rt.engine.reset_meter()   # measured SNR then refers to the new setting
         return gen
 
     def latency_breakdown(self) -> dict:

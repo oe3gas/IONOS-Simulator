@@ -6,13 +6,14 @@ in the profiles **IONOS Compatibility** (bit-level emulation of the Teensy firmw
 (physically normalized float64 model, see `docs/scientific-profile.md`), and the offline command line tool
 (`ionos render`, `ionos sweep`, see `docs/offline-cli.md`) and live audio through a sound card or virtual
 audio cable (`ionos live`, see `docs/live-audio.md`), and a local web GUI with REST/WebSocket API
-(`ionos serve`, see `docs/web-gui.md`).
+(`ionos serve`, see `docs/web-gui.md`), and the modem test lab (`ionos modemtest`, ARDOP over its TCP host
+interface, see `docs/modem-test.md`).
 
 ## Installation (development)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"          # live audio and GUI: pip install -e ".[dev,audio,gui]"
+pip install -e ".[dev]"          # live audio, GUI, reports: pip install -e ".[dev,audio,gui,report]"
 python -m pytest -q
 # optionally including the comparison against the firmware:
 IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
@@ -27,6 +28,8 @@ ionos devices
 ionos live --device "CABLE" --channel MPM --snr 10 --unmute      # modem A -> channel -> modem B
 ionos live --simulate --test-tone 1000 --duration 5             # no hardware needed
 ionos serve                                                     # web GUI on http://127.0.0.1:8765/
+ionos modemtest plan.json --out results/                        # ARDOP throughput runs (docs/modem-test.md)
+ionos report results/ --out report/                             # PDF/PNG/CSV: bytes/min versus SNR
 ```
 
 ## Python example
