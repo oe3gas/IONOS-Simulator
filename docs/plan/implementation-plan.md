@@ -9,7 +9,7 @@ Created 2026-12-12; step 8 added 2026-12-12.
 |---|---|
 | 1. Foundation and Teensy building blocks | done (PR 1) |
 | 2. Offline DSP core "IONOS Compatibility" | done (PR 1) |
-| 3. "Scientific Watterson" profile | in progress |
+| 3. "Scientific Watterson" profile | done (PR 2) |
 | 4–8 | open |
 
 ## Steps
