@@ -18,7 +18,7 @@ const DE = {
   ref_rms: 'Mittlere Leistung', snr_list: 'SNR-Werte in dB (3 kHz), durch Komma getrennt',
   seeds: 'Kanal-Seeds (z. B. 1-6 oder 1,2,5)', payloads: 'Nutzlast je SNR (Bytes)', conn_to: 'Zeitlimit Verbindungsaufbau (s)',
   check: 'Plan prüfen', json: 'Plan als JSON (alle Felder, mehrere Modems)', json_apply: 'JSON übernehmen',
-  progress: 'Fortschritt', stop: 'Nach dem laufenden Lauf anhalten', results: 'Ergebnisse: Bytes pro Minute',
+  progress: 'Fortschritt', calibrating: 'Kalibrierung', stop: 'Nach dem laufenden Lauf anhalten', results: 'Ergebnisse: Bytes pro Minute',
   report: 'PDF-Report erstellen', no_results: 'Noch keine Ergebnisse',
   bpm_note: 'Bytes pro Minute = alle übertragenen Bytes / gesamte Sessionzeit eines Punkts, fehlgeschlagene Läufe zählen also gegen das Modem. Runs done = vollständige Übertragungen / Läufe.',
   tip_ref: 'Gleiche Spitzenleistung: Das SNR bezieht sich auf einen Sinus mit der Spitzenamplitude des Modems, Modems mit hohem Crestfaktor werden nicht bevorzugt. Mittlere Leistung: Bezug ist die mittlere Leistung des Modems.',
@@ -167,7 +167,9 @@ function renderStatus() {
     $('prog-eta').textContent = `${t('eta', 'about')} ` + (rest < 3600 ? `${Math.ceil(rest / 60)} min` : `${(rest / 3600).toFixed(1)} h`);
   } else $('prog-eta').textContent = '';
   const c = p.current;
-  $('current').textContent = c ? `${c.modem} ${c.channel} ${c.snr_db} dB seed ${c.seed}, ${c.payload_bytes} B` : (s.error || '—');
+  const st = p.status;
+  $('current').textContent = (c ? `${c.modem} ${c.channel} ${c.snr_db} dB seed ${c.seed}, ${c.payload_bytes} B`
+    : st ? t('calibrating', 'calibration') : (s.error || '—')) + (st ? `\n${st.text}` : '');
   const log = $('log'); const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
   log.textContent = (s.log || []).join('\n'); if (atEnd) log.scrollTop = log.scrollHeight;
   $('root-note').textContent = s.root ? `Results: ${s.root}` : '';

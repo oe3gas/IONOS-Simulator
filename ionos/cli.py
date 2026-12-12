@@ -175,9 +175,35 @@ def _modemtest(args) -> int:
         print(f"{len(runs)} runs, roughly {plan.estimated_duration_s() / 3600:.1f} h in real time")
         return 0
     from .lab.runner import Runner
-    n = Runner(plan, args.out).run(limit=args.limit)
+    n = Runner(plan, args.out, live=_live_writer()).run(limit=args.limit)
     print(f"{n} runs done; results in {Path(args.out) / 'results.jsonl'}")
     return 0
+
+
+def _live_writer(every_s: float = 15.0):
+    """Status line for `ionos modemtest`: redrawn in place on a terminal, else one line every `every_s`."""
+    import shutil
+    import sys
+    import time as _time
+    tty = sys.stdout.isatty()
+    state = {"last": 0.0, "shown": False}
+
+    def write(text):
+        if text is None:                       # transfer finished: end the status line
+            if tty and state["shown"]:
+                sys.stdout.write("\r\033[K")
+                sys.stdout.flush()
+            state["shown"] = False
+            return
+        if tty:
+            cols = shutil.get_terminal_size((120, 20)).columns
+            sys.stdout.write("\r\033[K" + text[:max(20, cols - 1)])
+            sys.stdout.flush()
+            state["shown"] = True
+        elif _time.monotonic() - state["last"] >= every_s:
+            state["last"] = _time.monotonic()
+            print(text, flush=True)
+    return write
 
 
 def _serve(args) -> int:

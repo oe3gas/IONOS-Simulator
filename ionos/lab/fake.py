@@ -174,6 +174,11 @@ class FakeArdopPair:
         elif key != "VERSION":
             t.say(f"{key} now {' '.join(words[1:])}" if len(words) > 1 else key)
 
+    def _ptt(self, t: _FakeTnc) -> None:
+        """A short transmission, reported like the real TNCs do (ARDOP: PTT TRUE/FALSE, VARA: PTT ON/OFF)."""
+        t.say("PTT ON" if self.vara else "PTT TRUE")
+        t.say("PTT OFF" if self.vara else "PTT FALSE")
+
     def _direction(self, sender: _FakeTnc) -> str:
         return "a_to_b" if sender is self.a else "b_to_a"
 
@@ -186,12 +191,14 @@ class FakeArdopPair:
         if not self.vara:
             caller.say("NEWSTATE ISS")
         for _ in range(max(1, repeats)):
+            self._ptt(caller)
             self._sleep(3.0)
             ch, snr = self._quality(caller)
             ch_back, snr_back = self._quality(callee)
             ok = (callee.listen and callee.mycall == target and min(snr - CHANNEL_PENALTY_DB.get(ch, 6) / 2,
                   snr_back - CHANNEL_PENALTY_DB.get(ch_back, 6) / 2) >= CONNECT_MIN_SNR_DB + self.rng.gauss(0, 1))
             if ok:
+                self._ptt(callee)
                 with self._lock:
                     self.connected = True
                     self._link_id += 1
