@@ -35,8 +35,31 @@ the software version, the SHA-256 of the input, sample rates, latency, clipping 
 | `--out-channels 1/2` | CH1 OUT only (default) or both outputs (both carry the same channel signal, as in the original). |
 | `--format float32/pcm16/pcm24` | float32 is the reference format and keeps values above full scale. PCM is rounded and clipped, without dither. |
 | `--output-rate` | Output sample rate; default is the input rate. The engines run at 44.1 kHz, other rates are resampled (Kaiser-windowed sinc, error below −90 dB). |
+| `--allow-resample` | Required when the input or output rate is not 44100 Hz; without it such a file is rejected (exit code 2). |
 | `--tail` | Seconds of silence appended so that the channel's latency and echoes are flushed (default 0.05). |
 | `--compensate-latency` | Removes the simulator latency so input and output line up sample by sample. |
+
+## Sample rates: no silent resampling
+
+The engines run at 44.1 kHz, like the Teensy. A file at another rate is converted only with
+`--allow-resample`; otherwise `render` and `sweep` stop with an error. Every conversion is shown: `render` prints a line such as
+
+```
+rates: input 48000 Hz -> engine 44100 Hz -> output 48000 Hz (RESAMPLED: input 48000->44100, output 44100->48000)
+```
+
+and the JSON report has a `resampling` section with `applied`, one entry per step (`stage`, `from_hz`,
+`to_hz`, `ratio`, `taps`, `method`) and the same summary line. `sweep` prints the line once and adds a
+`resampled` column to `summary.csv`.
+
+## ITU-R F.1487 and the 3 kHz SNR reference
+
+The report's `standard` section says whether the configuration is an ITU-R F.1487 condition: MPG, MPM and MPP
+with 2 paths are the F.1487 mid-latitude quiet, moderate and disturbed conditions; MPD and the 4-path variants
+are IONOS-specific. F.1487 does not fix an SNR reference bandwidth, so the `snr` section also gives
+`target_db_3khz` and `measured_db_3khz`, the SNR referred to a 3 kHz noise bandwidth
+(SNR + 10·log10(B/3000), i.e. +3.0 dB at 6 kHz). `summary.csv` has `snr_measured_db_3khz` and
+`itu_r_f1487` columns.
 
 ## Parameter sweeps
 

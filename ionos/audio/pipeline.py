@@ -30,12 +30,16 @@ import numpy as np
 
 from ..control.models import ChannelConfig
 from ..dsp.channel import create_engine
-from ..dsp.resample import Resampler
+from ..dsp.resample import Resampler, resampling_step
 from .ringbuffer import RingBuffer
 
 ENGINE_RATE = 44100
 # -12.7 dBFS RMS: the level at which the Compatibility SNR equals its target (3 kHz)
 TEST_TONE_AMPLITUDE = float(np.sqrt(2) * 10 ** (-12.7 / 20))
+
+
+class ResampleNotAllowed(ValueError):
+    """The device rate differs from the engine rate and resampling was not approved."""
 
 
 @dataclass
@@ -75,6 +79,8 @@ class Telemetry:
     latency_ms: float
     dsp_load: float                   # DSP time / audio time of the last blocks
     routes: List[dict]
+    engine_rate: int = ENGINE_RATE
+    resampling: List[dict] = field(default_factory=list)   # every active rate conversion
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -120,9 +126,14 @@ class _RouteRuntime:
 
 class LivePipeline:
     def __init__(self, routes: Sequence[Route], device_rate: int, in_channels: int, out_channels: int,
-                 block_size: int = 256, ring_blocks: int = 16, target_blocks: int = 3):
+                 block_size: int = 256, ring_blocks: int = 16, target_blocks: int = 3,
+                 allow_resample: bool = False):
         if not 32 <= block_size <= 4096:
             raise ValueError("block_size must be 32..4096 frames")
+        if int(device_rate) != ENGINE_RATE and not allow_resample:
+            raise ResampleNotAllowed(
+                f"resampling needed but not allowed: device rate {int(device_rate)} Hz, engine {ENGINE_RATE} Hz."
+                f" Set the device to {ENGINE_RATE} Hz or allow resampling explicitly (--allow-resample).")
         self.device_rate = int(device_rate)
         self.in_channels, self.out_channels = int(in_channels), int(out_channels)
         self.block_size = int(block_size)
@@ -150,6 +161,12 @@ class LivePipeline:
         self._load = 0.0
         self._running = False
         self._thread: Optional[threading.Thread] = None
+
+    @property
+    def resampling(self) -> List[dict]:
+        """The rate conversions this pipeline performs (empty at a 44.1 kHz device rate)."""
+        return [st for st in (resampling_step("input", self.device_rate, ENGINE_RATE),
+                              resampling_step("output", ENGINE_RATE, self.device_rate)) if st]
 
     # ------------------------------------------------------------ audio callback
     def callback(self, indata: Optional[np.ndarray], outdata: Optional[np.ndarray], frames: int,
@@ -260,4 +277,5 @@ class LivePipeline:
                          [_dbfs(p) for p in self._out_pow], float(self._out_peak), self.clipped,
                          self.in_ring.overflow_frames, self.out_ring.underflow_frames,
                          self.drift_dropped, self.drift_inserted, self.callback_xruns,
-                         float(latency_ms), float(self._load), routes)
+                         float(latency_ms), float(self._load), routes, ENGINE_RATE,
+                         self.resampling)
