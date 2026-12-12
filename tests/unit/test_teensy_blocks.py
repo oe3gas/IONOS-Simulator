@@ -5,9 +5,9 @@ from ionos.dsp import teensy as T
 from ionos.dsp.compat import HP7500, LP3K, SINE_TABLE, hilbert_q15
 
 
-# --- Zufallsgeneratoren -----------------------------------------------------
+# --- Random generators ------------------------------------------------------
 def test_teensy_random_minimal_standard():
-    # Park-Miller "minimal standard": ab Startwert 1 ist der 10000. Wert 1043618065
+    # Park-Miller "minimal standard": from seed 1 the 10000th value is 1043618065
     r = T.TeensyRandom(1)
     for _ in range(10000):
         v = r.next()
@@ -26,7 +26,7 @@ def test_teensy_random_range():
 
 
 def _carta_scalar(lo):
-    """Wörtliche Umsetzung des Cortex-M7-Zweigs aus synth_whitenoise.cpp."""
+    """Literal translation of the Cortex-M7 branch of synth_whitenoise.cpp."""
     hi = 16807 * (lo >> 16)
     lo = 16807 * (lo & 0xFFFF)
     lo += (hi & 0x7FFF) << 16
@@ -74,7 +74,7 @@ def test_hilbert_effective_order_equals_design_order():
     f = T.FirQ15()
     q = hilbert_q15()
     f.begin(q)
-    # Wegen der CMSIS-Zeitumkehr wirkt das Array in der ursprünglichen Reihenfolge
+    # Because of the CMSIS time reversal the array acts in its original design order
     assert f.impulse_response.tolist() == q[::-1]
 
 
@@ -102,7 +102,7 @@ def test_mixer_q16_truncation_and_saturation():
     m.gain(1, 2.0)
     a = np.full(T.BLOCK, 20000, np.int16)
     out = m.process([a, a, None, None])
-    assert out[0] == 32767  # gesättigt
+    assert out[0] == 32767  # saturated
 
 
 def test_mixer_negative_rounds_toward_minus_infinity():
@@ -141,7 +141,7 @@ def test_delay_taps():
     assert not y1[:235].any()
 
 
-# --- Oszillatoren ---------------------------------------------------------------
+# --- Oscillators ---------------------------------------------------------------
 def _peak_freq(x, fs=44100):
     X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
     k = np.argmax(X)
