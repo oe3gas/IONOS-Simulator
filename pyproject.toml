@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ionos-sim"
-version = "0.4.0"
+version = "0.5.0"
 description = "Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing"
 requires-python = ">=3.11"
 license = {text = "MIT"}

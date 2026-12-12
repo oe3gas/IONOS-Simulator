@@ -91,8 +91,9 @@ class LiveSession:
         self._check_route(route)
         return self.configs[route]
 
-    def set_config(self, route: int, changes: dict) -> ChannelConfig:
-        """Validates the merged configuration as a whole; nothing is applied if it is invalid."""
+    def set_config(self, route: int, changes: dict, fresh: bool = False) -> ChannelConfig:
+        """Validates the merged configuration as a whole; nothing is applied if it is invalid.
+        fresh=True restarts the route's engine from its seed (reproducible runs)."""
         self._check_route(route)
         with self._lock:
             data = {**self.configs[route].to_dict(), **changes}
@@ -102,7 +103,7 @@ class LiveSession:
             self.configs[route] = cfg
             self.generation += 1
             if self.pipe is not None and route < len(self.pipe.routes):
-                self.pipe.apply_config(route, cfg)
+                self.pipe.apply_config(route, cfg, fresh=fresh)
             return cfg
 
     def _check_route(self, route: int) -> None:
@@ -203,7 +204,12 @@ class LiveSession:
             out["telemetry"] = None
             return out
         tel = pipe.telemetry().to_dict()
-        for r, cfg in zip(tel["routes"], self.configs):
+        for i, (r, cfg) in enumerate(zip(tel["routes"], self.configs)):
+            rt = pipe._rt[i]
+            st = (rt.next_engine or rt.engine).status()   # a pending fresh engine already counts
+            r["p_ref_dbfs"] = getattr(st, "p_ref_dbfs", None)
+            r["calibrated"] = getattr(st, "calibrated", None)
+            r["seed"] = cfg.seed
             r["snr_measured_db_3khz"] = snr_ref_3khz(r["snr_measured_db"], cfg.bandwidth_hz)
             r["snr_target_db_3khz"] = snr_ref_3khz(cfg.snr_db, cfg.bandwidth_hz)
         out["telemetry"] = tel

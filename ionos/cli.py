@@ -124,8 +124,39 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--host", default="127.0.0.1", help="loopback address to bind (default 127.0.0.1)")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    mt = sub.add_parser("modemtest", help="run a modem comparison test plan (ARDOP over its TCP host interface)")
+    mt.add_argument("plan", nargs="?", help="test plan (JSON); see docs/modem-test.md")
+    mt.add_argument("--out", default="modemtest-results", help="output directory (results.jsonl; resumes)")
+    mt.add_argument("--init", metavar="FILE", help="write an example plan to FILE and exit")
+    mt.add_argument("--dry-run", action="store_true", help="list the runs and the estimated duration, run nothing")
+    mt.add_argument("--limit", type=int, help="stop after N runs (the next start resumes)")
     sub.add_parser("version", help="print the software version")
     return ap
+
+
+def _modemtest(args) -> int:
+    from .lab.plan import TestPlan
+    if args.init:
+        out = Path(args.init)
+        if out.exists():
+            raise ConfigError(f"{out} exists; not overwriting")
+        out.write_text(json.dumps(TestPlan().validate().to_dict(), indent=2) + "\n", encoding="utf-8")
+        print(f"example plan written to {out}")
+        return 0
+    if not args.plan:
+        raise ConfigError("give a plan file (or --init FILE to write an example)")
+    plan = TestPlan.load(args.plan)
+    runs = plan.runs()
+    if args.dry_run:
+        for r in runs:
+            print(f"{r['modem']:>8} {r['channel']} {r['paths']}p {r['snr_db']:+g} dB seed {r['seed']} "
+                  f"{r['payload_bytes']} B (limit {plan.run_timeout(r['payload_bytes']):.0f} s)")
+        print(f"{len(runs)} runs, roughly {plan.estimated_duration_s() / 3600:.1f} h in real time")
+        return 0
+    from .lab.runner import Runner
+    n = Runner(plan, args.out).run(limit=args.limit)
+    print(f"{n} runs done; results in {Path(args.out) / 'results.jsonl'}")
+    return 0
 
 
 def _serve(args) -> int:
@@ -208,6 +239,17 @@ def main(argv=None) -> int:
         except ConfigError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if args.cmd == "modemtest":
+        from .lab.ardop import ModemError
+        from .lab.control import ControlError
+        try:
+            return _modemtest(args)
+        except (ConfigError, ModemError, ControlError, FileNotFoundError, json.JSONDecodeError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        except KeyboardInterrupt:
+            print("stopped; start again with the same --out to resume", file=sys.stderr)
+            return 130
     if args.cmd in ("devices", "live"):
         from .audio.backend import AudioBackendError
         try:

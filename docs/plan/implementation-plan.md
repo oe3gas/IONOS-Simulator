@@ -13,7 +13,7 @@ Created 2026-12-12; step 8 added 2026-12-12; modem test lab (6b) added 2026-12-1
 | 4. Offline tool | done (PR 3) |
 | 5. Live audio | done (PR 4) |
 | 6. API and web GUI | part 1 (live page, API) done (PR 6) |
-| 6b. Modem test lab | 6b.1 equal peak power SNR in PR 7; 6b.2–6b.4 open |
+| 6b. Modem test lab | 6b.1 equal peak power SNR in PR 7; 6b.2 `ionos modemtest` (ARDOP) in PR 8; 6b.3–6b.4 open |
 | 6. part 2 (offline page, presets, diagnostics, help) | open, after 6b |
 | 7–8 | open (test lab of step 7 moved to 6b) |
 

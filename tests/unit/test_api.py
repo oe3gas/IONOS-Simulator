@@ -112,3 +112,25 @@ def test_spectrum_scale():
     x = np.sin(2 * np.pi * 43.06640625 * 24 * np.arange(1024) / 44100)   # exactly on bin 24
     s = spectrum_dbfs(x)
     assert abs(s[24]) < 0.1
+
+
+def test_profile_and_seed_change_while_running(client):
+    assert client.post(V1 + "/start", json={}).status_code == 200
+    client.post(V1 + "/tone", json={"hz": 1000})
+    r = client.put(V1 + "/config", json={"profile": "scientific", "snr_db": 6.5, "seed": 7})
+    assert r.status_code == 200
+    time.sleep(1.0)
+    st = client.get(V1 + "/status").json()
+    route = st["telemetry"]["routes"][0]
+    assert route["profile"] == "scientific" and route["seed"] == 7
+    assert route["applied_generation"] == route["requested_generation"] >= 2
+    assert route["p_ref_dbfs"] is not None
+
+
+def test_fresh_config_restarts_engine(client):
+    assert client.post(V1 + "/start", json={}).status_code == 200
+    r = client.put(V1 + "/config", params={"fresh": "true"}, json={"snr_db": 10})
+    assert r.status_code == 200
+    time.sleep(0.5)
+    route = client.get(V1 + "/status").json()["telemetry"]["routes"][0]
+    assert route["applied_generation"] == route["requested_generation"]
