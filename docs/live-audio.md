@@ -23,6 +23,7 @@ Everything else (offline tool, tests, `ionos live --simulate`) works without it.
 ```bash
 ionos devices                                    # list devices, < marks default input, > default output
 ionos live --simulate --test-tone 1000 --unmute --duration 5   # check the pipeline without hardware
+ionos live --device "CABLE" --rate 48000 --allow-resample     # device fixed at 48 kHz: resampling approved
 ionos live --device "CABLE" --channel MPM --snr 10            # modem A -> channel -> modem B
 ```
 
@@ -70,13 +71,14 @@ directions of a duplex link never fade identically. Route 0 keeps the seed you g
 * Different devices: separate input and output streams. Their clocks drift slightly apart; the worker
   keeps the output buffer between one and six blocks by dropping or inserting whole blocks of silence
   and counts every correction (`drift -dropped/+inserted` in the status line).
-* `--rate` (default 48000) is the device rate. The engines run at 44.1 kHz like the Teensy; the audio is
-  resampled in and out with the band-limited resampler from step 4 (error below −90 dB).
+* `--rate` (default 44100) is the device rate. The engines run at 44.1 kHz like the Teensy; at another rate
+  (only with `--allow-resample`) the audio is resampled in and out with the band-limited resampler from
+  step 4 (error below −90 dB).
 * Resampling is never silent: at start `ionos live` prints the rate chain (e.g. `rates: input 48000 Hz
   -> engine 44100 Hz -> output 48000 Hz (RESAMPLED: ...)`), the status line shows
   `48000<->44100 Hz RESAMPLED` or `44100 Hz native`, and the telemetry/JSON status has `engine_rate` and a
-  `resampling` list. `--rate 44100` avoids resampling in the simulator; `--no-resample` refuses to start at
-  any other rate.
+  `resampling` list. The default `--rate 44100` needs no resampling; any other rate is refused unless you
+  add `--allow-resample`.
 * The operating system can also convert rates without telling the simulator: Windows in shared mode
   (WASAPI/MME/DirectSound) resamples to the "Default Format" set in the Sound control panel (device Properties > Advanced), PipeWire and
   PulseAudio resample to the graph rate, and macOS to the device rate in "Audio MIDI Setup". To avoid that,

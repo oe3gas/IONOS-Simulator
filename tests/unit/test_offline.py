@@ -71,7 +71,7 @@ def wav48(tmp_path):
 
 
 def test_render_report_and_resampling(tmp_path, wav48):
-    rep = render(ChannelConfig(channel="WGN", snr_db=40, noise_enabled=False), wav48, tmp_path / "o.wav",
+    rep = render(ChannelConfig(channel="WGN", snr_db=40, noise_enabled=False), wav48, tmp_path / "o.wav", allow_resample=True,
                  report_path=tmp_path / "o.json", tail_s=0.1)
     y, info = read_wav(tmp_path / "o.wav")
     assert info.sample_rate == 48000 and info.encoding == "float"
@@ -98,7 +98,7 @@ def test_render_latency_compensation(tmp_path):
 
 def test_render_scientific_measures_snr(tmp_path, wav48):
     cfg = ChannelConfig(profile="scientific", channel="WGN", snr_db=6.0, signal_rms_dbfs=-13.47)
-    rep = render(cfg, wav48, tmp_path / "s.wav")
+    rep = render(cfg, wav48, tmp_path / "s.wav", allow_resample=True)
     assert abs(rep["snr"]["measured_db"] - 6.0) < 0.3 and rep["snr"]["calibrated"]
 
 
@@ -113,7 +113,7 @@ def test_render_requires_input_map_for_stereo(tmp_path):
 
 
 def test_sweep_writes_summary(tmp_path, wav48):
-    rows = sweep(ChannelConfig(), wav48, tmp_path / "sw", snrs=[0, 10], channels=["WGN", "MPG"],
+    rows = sweep(ChannelConfig(), wav48, tmp_path / "sw", allow_resample=True, snrs=[0, 10], channels=["WGN", "MPG"],
                  paths=[2, 4], bandwidths=[3000], seeds=[1], keep_audio=False, log=lambda m: None)
     assert len(rows) == 2 + 4  # WGN is not repeated per path count
     assert (tmp_path / "sw" / "summary.csv").exists()
@@ -125,7 +125,7 @@ def test_sweep_writes_summary(tmp_path, wav48):
 # --- CLI -------------------------------------------------------------------------------------
 def test_cli_render_and_errors(tmp_path, wav48, capsys):
     out = tmp_path / "c.wav"
-    assert main(["render", "--input", str(wav48), "--output", str(out), "--channel", "MPP",
+    assert main(["render", "--allow-resample", "--input", str(wav48), "--output", str(out), "--channel", "MPP",
                  "--snr", "12", "--set", "fade_depth_db=6", "--set", "fade_rate_hz=1"]) == 0
     rep = json.loads(out.with_suffix(".json").read_text())
     assert rep["config"]["fade_depth_db"] == 6 and rep["config"]["channel"] == "MPP"
@@ -138,7 +138,8 @@ def test_cli_config_file(tmp_path, wav48):
     cfg.write_text(json.dumps({"profile": "scientific", "channel": "CUSTOM", "snr_db": 3.5,
                                "custom_paths": [{"delay_ms": 0, "power_db": 0, "spread_hz": 0.5},
                                                 {"delay_ms": 3, "power_db": -6, "spread_hz": 0.5}]}))
-    assert main(["render", "--config", str(cfg), "--input", str(wav48), "--output", str(tmp_path / "x.wav")]) == 0
+    assert main(["render", "--allow-resample", "--config", str(cfg), "--input", str(wav48),
+                 "--output", str(tmp_path / "x.wav")]) == 0
 
 
 # ------------------------------------------------------------------ visible resampling
@@ -148,16 +149,30 @@ def test_resampling_is_reported_and_can_be_refused(tmp_path):
     fs = 48000
     src = tmp_path / "in48.wav"
     write_wav(src, 0.3 * np.sin(2 * np.pi * 1000 * np.arange(fs // 2) / fs), fs, "pcm16")
-    rep = render(ChannelConfig(), src, tmp_path / "o.wav")
+    rep = render(ChannelConfig(), src, tmp_path / "o.wav", allow_resample=True)
     rs = rep["resampling"]
     assert rs["applied"] and [s["stage"] for s in rs["steps"]] == ["input", "output"]
     assert rs["steps"][0]["from_hz"] == 48000 and rs["steps"][0]["to_hz"] == 44100
     assert "RESAMPLED" in rs["summary"]
     with pytest.raises(RenderError, match="resampling needed"):
-        render(ChannelConfig(), src, tmp_path / "o2.wav", allow_resample=False)
+        render(ChannelConfig(), src, tmp_path / "o2.wav")              # default: not allowed
+    assert main(["render", "--input", str(src), "--output", str(tmp_path / "o4.wav")]) == 2
     native = tmp_path / "in44.wav"
     write_wav(native, np.zeros(4410), 44100, "pcm16")
-    rep = render(ChannelConfig(), native, tmp_path / "o3.wav", allow_resample=False)
+    rep = render(ChannelConfig(), native, tmp_path / "o3.wav")
     assert rep["resampling"] == {"applied": False, "steps": [],
                                  "summary": rep["resampling"]["summary"]}
     assert "no resampling" in rep["resampling"]["summary"]
+
+
+def test_f1487_and_3khz_reference(tmp_path):
+    from ionos.control.standards import f1487_match, snr_ref_3khz
+    assert f1487_match("MPM", 2)["itu_r_f1487"].startswith("mid-latitude moderate")
+    assert f1487_match("MPM", 4)["itu_r_f1487"] is None
+    assert f1487_match("MPD", 2)["itu_r_f1487"] is None
+    assert abs(snr_ref_3khz(10, 6000) - 13.0103) < 1e-3 and snr_ref_3khz(10, 3000) == 10
+    src = tmp_path / "in.wav"
+    write_wav(src, 0.3 * np.sin(2 * np.pi * 1000 * np.arange(22050) / 44100), 44100, "pcm16")
+    rep = render(ChannelConfig(channel="MPP", bandwidth_hz=6000), src, tmp_path / "o.wav")
+    assert rep["standard"]["itu_r_f1487"].startswith("mid-latitude disturbed")
+    assert abs(rep["snr"]["target_db_3khz"] - (10 + 3.0103)) < 1e-3

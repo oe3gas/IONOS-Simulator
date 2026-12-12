@@ -66,7 +66,7 @@ def test_ringbuffer_counts_overflow_and_underflow():
 @pytest.mark.parametrize("rate", [44100, 48000])
 def test_pipeline_passes_tone_at_device_rate(rate):
     cfg = ChannelConfig(channel="WGN", snr_db=30)
-    pipe = LivePipeline([Route("L", (0,), cfg)], rate, 2, 2, 256)
+    pipe = LivePipeline([Route("L", (0,), cfg)], rate, 2, 2, 256, allow_resample=True)
     pipe.muted = False
     y = drive(pipe, FakeBackend(rate, 2, 2, 256, tone_source(rate, 1000)), 300)
     assert y.shape == (300 * 256, 2)
@@ -81,7 +81,8 @@ def test_pipeline_passes_tone_at_device_rate(rate):
 
 
 def test_pipeline_starts_muted_but_meters():
-    pipe = LivePipeline([Route("L", (0,), ChannelConfig(channel="WGN", snr_db=10))], 48000, 1, 1, 256)
+    pipe = LivePipeline([Route("L", (0,), ChannelConfig(channel="WGN", snr_db=10))], 48000, 1, 1, 256,
+                        allow_resample=True)
     y = drive(pipe, FakeBackend(48000, 1, 1, 256, tone_source(48000, 800, channels=1)), 100)
     assert np.all(y == 0)
     assert pipe.telemetry().output_rms_dbfs[0] is not None
@@ -98,7 +99,7 @@ def test_duplex_routes_are_independent():
         pos[0] += n
         return np.stack([0.25 * np.sin(2 * np.pi * 700 * k / 48000),
                          0.25 * np.sin(2 * np.pi * 1900 * k / 48000)], axis=1)
-    pipe = LivePipeline(routes, 48000, 2, 2, 256)
+    pipe = LivePipeline(routes, 48000, 2, 2, 256, allow_resample=True)
     pipe.muted = False
     y = drive(pipe, FakeBackend(48000, 2, 2, 256, src), 400)[200 * 256:]
     assert abs(peak_hz(y[:, 0], 48000) - 700) < 5
@@ -126,7 +127,7 @@ def test_drift_control_keeps_buffer_bounded(ppm):
 
 def test_apply_config_and_commands():
     pipe = LivePipeline([Route("L", (0,), ChannelConfig()), Route("R", (1,), ChannelConfig(seed=7))],
-                        48000, 2, 2, 256)
+                        48000, 2, 2, 256, allow_resample=True)
     out = io.StringIO()
     assert handle_command("unmute", pipe, out) and not pipe.muted
     handle_command("set snr_db=20 route 1", pipe, out)
@@ -147,7 +148,7 @@ def test_route_parsing_and_validation():
     assert needed_channels([r]) == (2, 2)
     for bad in ("L", "L:", "X:0", "L:a"):
         with pytest.raises((ConfigError, ValueError)):
-            LivePipeline([parse_route(bad, base, 0)], 48000, 2, 2)
+            LivePipeline([parse_route(bad, base, 0)], 48000, 2, 2, allow_resample=True)
     with pytest.raises(ValueError):
         LivePipeline([Route("R", (0,), base)], 48000, 1, 1)   # needs two input channels
 
@@ -160,7 +161,8 @@ def test_route_config_file(tmp_path):
 
 
 def test_run_session_with_fake_backend(tmp_path):
-    pipe = LivePipeline([Route("L", (0,), ChannelConfig(channel="WGN", snr_db=20))], 48000, 1, 1, 256)
+    pipe = LivePipeline([Route("L", (0,), ChannelConfig(channel="WGN", snr_db=20))], 48000, 1, 1, 256,
+                        allow_resample=True)
     pipe.test_tone_hz = 1000
     fb = FakeBackend(48000, 1, 1, 256)
     start = fb.start
@@ -194,11 +196,13 @@ def test_cli_devices_without_portaudio(monkeypatch, capsys):
 
 def test_live_resampling_is_visible(capsys):
     from ionos.audio.live import format_status
-    p48 = LivePipeline([Route("L", (0,), ChannelConfig())], 48000, 1, 1)
+    p48 = LivePipeline([Route("L", (0,), ChannelConfig())], 48000, 1, 1, allow_resample=True)
     p44 = LivePipeline([Route("L", (0,), ChannelConfig())], 44100, 1, 1)
     assert [s["stage"] for s in p48.telemetry().resampling] == ["input", "output"]
     assert p44.telemetry().resampling == []
     assert "RESAMPLED" in format_status(p48.telemetry())
     assert "native" in format_status(p44.telemetry())
-    assert main(["live", "--simulate", "--no-resample", "--duration", "0.1", "--no-commands"]) == 2
+    assert main(["live", "--simulate", "--rate", "48000", "--duration", "0.1", "--no-commands"]) == 2
     assert "resampling needed" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="resampling needed"):
+        LivePipeline([Route("L", (0,), ChannelConfig())], 48000, 1, 1)

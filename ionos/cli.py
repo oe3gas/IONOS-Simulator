@@ -70,8 +70,9 @@ def _common(p: argparse.ArgumentParser, single: bool = True):
     p.add_argument("--tail", type=float, default=0.05, help="seconds of silence appended to flush the channel")
     p.add_argument("--compensate-latency", action="store_true",
                    help="remove the simulator latency so input and output line up")
-    p.add_argument("--no-resample", action="store_true",
-                   help="refuse to run if the input or output rate is not 44100 Hz")
+    p.add_argument("--allow-resample", action="store_true",
+                   help="allow sample-rate conversion if the input or output rate is not 44100 Hz "
+                        "(otherwise such a file is rejected)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -98,11 +99,12 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--device", help="input and output device (index or part of the name)")
     lv.add_argument("--input-device", help="input device, if different")
     lv.add_argument("--output-device", help="output device, if different")
-    lv.add_argument("--rate", type=int, default=48000, help="device sample rate (default 48000)")
+    lv.add_argument("--rate", type=int, default=44100,
+                    help="device sample rate (default 44100 = engine rate, no resampling)")
     lv.add_argument("--block", type=int, default=256, help="frames per block (default 256)")
     lv.add_argument("--latency", choices=("low", "high"), default="low", help="PortAudio latency hint")
-    lv.add_argument("--no-resample", action="store_true",
-                    help="refuse to run unless the device rate is 44100 Hz (the engine rate)")
+    lv.add_argument("--allow-resample", action="store_true",
+                    help="allow a device rate other than 44100 Hz (resampled in and out)")
     lv.add_argument("--route", action="append", metavar="IN:OUT[@cfg.json]",
                     help="L:0 (default), R:1, LR:0,1 (original half-duplex mix); repeat for duplex")
     lv.add_argument("--duplex", action="store_true",
@@ -143,10 +145,8 @@ def _live(args) -> int:
     specs = args.route or (["L:0", "R:1"] if args.duplex else ["L:0"])
     routes = [parse_route(sp, base, i) for i, sp in enumerate(specs)]
     cin, cout = needed_channels(routes)
-    if args.no_resample and args.rate != 44100:
-        raise ConfigError(f"resampling needed but not allowed: device rate {args.rate} Hz, engine 44100 Hz."
-                          " Use --rate 44100.")
-    pipe = LivePipeline(routes, args.rate, cin, cout, block_size=args.block)
+    pipe = LivePipeline(routes, args.rate, cin, cout, block_size=args.block,
+                        allow_resample=args.allow_resample)
     pipe.muted = not args.unmute
     pipe.test_tone_hz = args.test_tone
     if args.simulate:
@@ -186,7 +186,7 @@ def main(argv=None) -> int:
     try:
         kw = dict(input_map=args.input_map, out_channels=args.out_channels, fmt=args.format,
                   tail_s=args.tail, compensate_latency=args.compensate_latency,
-                  output_rate=args.output_rate, allow_resample=not args.no_resample)
+                  output_rate=args.output_rate, allow_resample=args.allow_resample)
         if args.cmd == "render":
             cfg = load_config(args)
             report = args.report or str(Path(args.output).with_suffix(".json"))

@@ -38,6 +38,10 @@ ENGINE_RATE = 44100
 TEST_TONE_AMPLITUDE = float(np.sqrt(2) * 10 ** (-12.7 / 20))
 
 
+class ResampleNotAllowed(ValueError):
+    """The device rate differs from the engine rate and resampling was not approved."""
+
+
 @dataclass
 class Route:
     inputs: str = "L"                 # "L", "R" or "LR" (L->CH1, R->CH2, mixed like the original)
@@ -122,9 +126,14 @@ class _RouteRuntime:
 
 class LivePipeline:
     def __init__(self, routes: Sequence[Route], device_rate: int, in_channels: int, out_channels: int,
-                 block_size: int = 256, ring_blocks: int = 16, target_blocks: int = 3):
+                 block_size: int = 256, ring_blocks: int = 16, target_blocks: int = 3,
+                 allow_resample: bool = False):
         if not 32 <= block_size <= 4096:
             raise ValueError("block_size must be 32..4096 frames")
+        if int(device_rate) != ENGINE_RATE and not allow_resample:
+            raise ResampleNotAllowed(
+                f"resampling needed but not allowed: device rate {int(device_rate)} Hz, engine {ENGINE_RATE} Hz."
+                f" Set the device to {ENGINE_RATE} Hz or allow resampling explicitly (--allow-resample).")
         self.device_rate = int(device_rate)
         self.in_channels, self.out_channels = int(in_channels), int(out_channels)
         self.block_size = int(block_size)
