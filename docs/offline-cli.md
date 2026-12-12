@@ -35,8 +35,22 @@ the software version, the SHA-256 of the input, sample rates, latency, clipping 
 | `--out-channels 1/2` | CH1 OUT only (default) or both outputs (both carry the same channel signal, as in the original). |
 | `--format float32/pcm16/pcm24` | float32 is the reference format and keeps values above full scale. PCM is rounded and clipped, without dither. |
 | `--output-rate` | Output sample rate; default is the input rate. The engines run at 44.1 kHz, other rates are resampled (Kaiser-windowed sinc, error below −90 dB). |
+| `--no-resample` | Refuse to run (exit code 2) if the input or output rate is not 44100 Hz. |
 | `--tail` | Seconds of silence appended so that the channel's latency and echoes are flushed (default 0.05). |
 | `--compensate-latency` | Removes the simulator latency so input and output line up sample by sample. |
+
+## Sample rates: no silent resampling
+
+The engines run at 44.1 kHz, like the Teensy. A file at another rate is converted, and every conversion is
+shown: `render` prints a line such as
+
+```
+rates: input 48000 Hz -> engine 44100 Hz -> output 48000 Hz (RESAMPLED: input 48000->44100, output 44100->48000)
+```
+
+and the JSON report has a `resampling` section with `applied`, one entry per step (`stage`, `from_hz`,
+`to_hz`, `ratio`, `taps`, `method`) and the same summary line. `sweep` prints the line once and adds a
+`resampled` column to `summary.csv`. With `--no-resample` a file that would need conversion is rejected.
 
 ## Parameter sweeps
 

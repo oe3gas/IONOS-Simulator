@@ -190,3 +190,15 @@ def test_cli_devices_without_portaudio(monkeypatch, capsys):
     monkeypatch.setattr(be, "_sd", fail)
     assert main(["devices"]) == 2
     assert "PortAudio" in capsys.readouterr().err
+
+
+def test_live_resampling_is_visible(capsys):
+    from ionos.audio.live import format_status
+    p48 = LivePipeline([Route("L", (0,), ChannelConfig())], 48000, 1, 1)
+    p44 = LivePipeline([Route("L", (0,), ChannelConfig())], 44100, 1, 1)
+    assert [s["stage"] for s in p48.telemetry().resampling] == ["input", "output"]
+    assert p44.telemetry().resampling == []
+    assert "RESAMPLED" in format_status(p48.telemetry())
+    assert "native" in format_status(p44.telemetry())
+    assert main(["live", "--simulate", "--no-resample", "--duration", "0.1", "--no-commands"]) == 2
+    assert "resampling needed" in capsys.readouterr().err

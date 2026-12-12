@@ -30,7 +30,7 @@ import numpy as np
 
 from ..control.models import ChannelConfig
 from ..dsp.channel import create_engine
-from ..dsp.resample import Resampler
+from ..dsp.resample import Resampler, resampling_step
 from .ringbuffer import RingBuffer
 
 ENGINE_RATE = 44100
@@ -75,6 +75,8 @@ class Telemetry:
     latency_ms: float
     dsp_load: float                   # DSP time / audio time of the last blocks
     routes: List[dict]
+    engine_rate: int = ENGINE_RATE
+    resampling: List[dict] = field(default_factory=list)   # every active rate conversion
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -150,6 +152,12 @@ class LivePipeline:
         self._load = 0.0
         self._running = False
         self._thread: Optional[threading.Thread] = None
+
+    @property
+    def resampling(self) -> List[dict]:
+        """The rate conversions this pipeline performs (empty at a 44.1 kHz device rate)."""
+        return [st for st in (resampling_step("input", self.device_rate, ENGINE_RATE),
+                              resampling_step("output", ENGINE_RATE, self.device_rate)) if st]
 
     # ------------------------------------------------------------ audio callback
     def callback(self, indata: Optional[np.ndarray], outdata: Optional[np.ndarray], frames: int,
@@ -260,4 +268,5 @@ class LivePipeline:
                          [_dbfs(p) for p in self._out_pow], float(self._out_peak), self.clipped,
                          self.in_ring.overflow_frames, self.out_ring.underflow_frames,
                          self.drift_dropped, self.drift_inserted, self.callback_xruns,
-                         float(latency_ms), float(self._load), routes)
+                         float(latency_ms), float(self._load), routes, ENGINE_RATE,
+                         self.resampling)

@@ -70,6 +70,8 @@ def _common(p: argparse.ArgumentParser, single: bool = True):
     p.add_argument("--tail", type=float, default=0.05, help="seconds of silence appended to flush the channel")
     p.add_argument("--compensate-latency", action="store_true",
                    help="remove the simulator latency so input and output line up")
+    p.add_argument("--no-resample", action="store_true",
+                   help="refuse to run if the input or output rate is not 44100 Hz")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -99,6 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--rate", type=int, default=48000, help="device sample rate (default 48000)")
     lv.add_argument("--block", type=int, default=256, help="frames per block (default 256)")
     lv.add_argument("--latency", choices=("low", "high"), default="low", help="PortAudio latency hint")
+    lv.add_argument("--no-resample", action="store_true",
+                    help="refuse to run unless the device rate is 44100 Hz (the engine rate)")
     lv.add_argument("--route", action="append", metavar="IN:OUT[@cfg.json]",
                     help="L:0 (default), R:1, LR:0,1 (original half-duplex mix); repeat for duplex")
     lv.add_argument("--duplex", action="store_true",
@@ -134,10 +138,14 @@ def _live(args) -> int:
     from .audio.backend import FakeBackend, SoundDeviceBackend, resolve_device
     from .audio.live import HELP, needed_channels, parse_route, run_session
     from .audio.pipeline import LivePipeline
+    from .dsp.resample import rate_summary
     base = load_config(args)
     specs = args.route or (["L:0", "R:1"] if args.duplex else ["L:0"])
     routes = [parse_route(sp, base, i) for i, sp in enumerate(specs)]
     cin, cout = needed_channels(routes)
+    if args.no_resample and args.rate != 44100:
+        raise ConfigError(f"resampling needed but not allowed: device rate {args.rate} Hz, engine 44100 Hz."
+                          " Use --rate 44100.")
     pipe = LivePipeline(routes, args.rate, cin, cout, block_size=args.block)
     pipe.muted = not args.unmute
     pipe.test_tone_hz = args.test_tone
@@ -152,6 +160,7 @@ def _live(args) -> int:
     for i, r in enumerate(routes):
         print(f"route {i}: in {r.inputs} -> out {','.join(map(str, r.outputs))}: {r.config.profile} "
               f"{r.config.channel}, SNR {r.config.snr_db} dB, seed {r.config.seed}")
+    print(rate_summary(args.rate, 44100, args.rate))
     print(("output MUTED, type 'unmute' to enable. " if pipe.muted else "") + HELP)
     commands = None if args.no_commands or not sys.stdin or sys.stdin.closed else sys.stdin
     tel = run_session(pipe, backend, duration_s=args.duration, status_interval_s=args.status_interval,
@@ -177,11 +186,12 @@ def main(argv=None) -> int:
     try:
         kw = dict(input_map=args.input_map, out_channels=args.out_channels, fmt=args.format,
                   tail_s=args.tail, compensate_latency=args.compensate_latency,
-                  output_rate=args.output_rate)
+                  output_rate=args.output_rate, allow_resample=not args.no_resample)
         if args.cmd == "render":
             cfg = load_config(args)
             report = args.report or str(Path(args.output).with_suffix(".json"))
             rep = render(cfg, args.input, args.output, report_path=report, **kw)
+            print(rep["resampling"]["summary"])
             snr = rep["snr"]["measured_db"]
             print(f"{args.output}: {cfg.profile} {cfg.channel}, target SNR {cfg.snr_db} dB, measured "
                   f"{'n/a' if snr is None else format(snr, '.2f')} dB, latency "

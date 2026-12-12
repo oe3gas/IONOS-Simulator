@@ -83,3 +83,28 @@ def resample(x: np.ndarray, fs_in: int, fs_out: int) -> np.ndarray:
     if len(y) < n_out:
         y = np.concatenate([y, np.zeros(n_out - len(y))])
     return y[:n_out]
+
+
+METHOD = "Kaiser-windowed sinc, polyphase (beta 8.6, cut-off 0.94 x lower Nyquist)"
+
+
+def resampling_step(stage: str, fs_in: int, fs_out: int):
+    """Describes one sample-rate conversion for reports, or returns None if the rates are equal.
+
+    Every conversion the software performs is reported this way, so that no
+    resampling happens silently."""
+    if int(fs_in) == int(fs_out):
+        return None
+    r = Resampler(fs_in, fs_out)
+    return {"stage": stage, "from_hz": int(fs_in), "to_hz": int(fs_out),
+            "ratio": f"{r.up}/{r.down}", "taps": 2 * r.L, "method": METHOD}
+
+
+def rate_summary(fs_in: int, fs_engine: int, fs_out: int) -> str:
+    """One line for console output, e.g. 'rates: input 48000 Hz -> engine 44100 Hz -> output
+    48000 Hz (RESAMPLED: input 48000->44100, output 44100->48000)'."""
+    steps = [st for st in (resampling_step("input", fs_in, fs_engine),
+                           resampling_step("output", fs_engine, fs_out)) if st]
+    note = ("RESAMPLED: " + ", ".join(f"{st['stage']} {st['from_hz']}->{st['to_hz']}" for st in steps)
+            if steps else "no resampling")
+    return f"rates: input {fs_in} Hz -> engine {fs_engine} Hz -> output {fs_out} Hz ({note})"

@@ -22,7 +22,7 @@ import numpy as np
 from .. import __version__
 from ..control.models import ChannelConfig
 from ..dsp.channel import create_engine
-from ..dsp.resample import Resampler
+from ..dsp.resample import Resampler, rate_summary, resampling_step
 from .wav import read_wav, write_wav
 
 ENGINE_RATE = 44100
@@ -80,8 +80,12 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
            out_channels: int = 1, fmt: str = "float32", tail_s: float = 0.05,
            compensate_latency: bool = False, output_rate: Optional[int] = None,
            report_path=None, progress: Optional[Callable[[float], None]] = None,
-           chunk: int = 44100) -> dict:
-    """Renders input_path through the channel and writes output_path (+ JSON report)."""
+           chunk: int = 44100, allow_resample: bool = True) -> dict:
+    """Renders input_path through the channel and writes output_path (+ JSON report).
+
+    The engine runs at 44.1 kHz. Other input or output rates are converted and
+    every conversion is listed in the report (`resampling`); with
+    allow_resample=False such a file is rejected instead."""
     config = config.validate()
     if out_channels not in (1, 2):
         raise RenderError("out_channels must be 1 or 2")
@@ -91,6 +95,12 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
     x, info = read_wav(input_path)
     if info.frames == 0:
         raise RenderError("the input file contains no samples")
+    rate_out = int(output_rate or info.sample_rate)
+    steps = [st for st in (resampling_step("input", info.sample_rate, ENGINE_RATE),
+                           resampling_step("output", ENGINE_RATE, rate_out)) if st]
+    if steps and not allow_resample:
+        raise RenderError(f"resampling needed but not allowed: {rate_summary(info.sample_rate, ENGINE_RATE, rate_out)}."
+                          f" Use a {ENGINE_RATE} Hz input (and output rate) or allow resampling.")
     mapped = _map_input(x, input_map)
     in_peak = float(np.max(np.abs(mapped))) if len(mapped) else 0.0
     sig = _resample_columns(mapped, info.sample_rate, ENGINE_RATE)
@@ -108,7 +118,6 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
         k = int(round(latency))
         y = np.concatenate([y[k:], np.zeros((k, 2))])
     y = y[:, :out_channels]
-    rate_out = int(output_rate or info.sample_rate)
     y = _resample_columns(y, ENGINE_RATE, rate_out)
     out_clipped = int(np.count_nonzero(np.abs(y) > 1.0))
     write_wav(output_path, y, rate_out, fmt)
@@ -130,7 +139,9 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
                    "latency_samples": latency, "latency_ms": latency / ENGINE_RATE * 1000,
                    "latency_compensated": compensate_latency,
                    "internal_clip_count": status.clip_count,
-                   "resampled": info.sample_rate != ENGINE_RATE or rate_out != ENGINE_RATE},
+                   "resampled": bool(steps)},
+        "resampling": {"applied": bool(steps), "steps": steps,
+                       "summary": rate_summary(info.sample_rate, ENGINE_RATE, rate_out)},
         "snr": {"target_db": config.snr_db, "measured_db": engine.measured_snr_db(),
                 "band": f"LP {config.bandwidth_hz} Hz (simulator filter)",
                 "note": ("compatibility: ratio of the signal and noise components at the output mixer; "
@@ -195,7 +206,10 @@ def sweep(base: ChannelConfig, input_path, outdir, *, snrs: Iterable, channels: 
                "snr_measured_db": rep["snr"]["measured_db"],
                "output_clipped": rep["output"]["clipped_samples"],
                "runtime_s": round(rep["runtime_s"], 3)}
+        row["resampled"] = rep["resampling"]["applied"]
         rows.append(row)
+        if k == 1:
+            log(rep["resampling"]["summary"])
         log(f"[{k}/{len(combos)}] {name}: measured SNR "
             f"{'n/a' if row['snr_measured_db'] is None else format(row['snr_measured_db'], '.2f')} dB")
     if rows:

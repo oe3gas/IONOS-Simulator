@@ -49,6 +49,8 @@ def format_status(t: Telemetry) -> str:
     parts = [f"{'MUTED' if t.muted else 'LIVE '}",
              "in " + "/".join(db(v) for v in t.input_rms_dbfs) + " dBFS",
              "out " + "/".join(db(v) for v in t.output_rms_dbfs) + " dBFS",
+             (f"{t.device_rate}<->{t.engine_rate} Hz RESAMPLED" if t.resampling
+              else f"{t.device_rate} Hz native"),
              f"lat {t.latency_ms:5.1f} ms", f"load {100 * t.dsp_load:3.0f}%"]
     for i, r in enumerate(t.routes):
         snr = r["snr_measured_db"]

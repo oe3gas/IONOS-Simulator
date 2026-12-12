@@ -139,3 +139,25 @@ def test_cli_config_file(tmp_path, wav48):
                                "custom_paths": [{"delay_ms": 0, "power_db": 0, "spread_hz": 0.5},
                                                 {"delay_ms": 3, "power_db": -6, "spread_hz": 0.5}]}))
     assert main(["render", "--config", str(cfg), "--input", str(wav48), "--output", str(tmp_path / "x.wav")]) == 0
+
+
+# ------------------------------------------------------------------ visible resampling
+def test_resampling_is_reported_and_can_be_refused(tmp_path):
+    from ionos.offline.runner import RenderError, render
+    from ionos.offline.wav import write_wav
+    fs = 48000
+    src = tmp_path / "in48.wav"
+    write_wav(src, 0.3 * np.sin(2 * np.pi * 1000 * np.arange(fs // 2) / fs), fs, "pcm16")
+    rep = render(ChannelConfig(), src, tmp_path / "o.wav")
+    rs = rep["resampling"]
+    assert rs["applied"] and [s["stage"] for s in rs["steps"]] == ["input", "output"]
+    assert rs["steps"][0]["from_hz"] == 48000 and rs["steps"][0]["to_hz"] == 44100
+    assert "RESAMPLED" in rs["summary"]
+    with pytest.raises(RenderError, match="resampling needed"):
+        render(ChannelConfig(), src, tmp_path / "o2.wav", allow_resample=False)
+    native = tmp_path / "in44.wav"
+    write_wav(native, np.zeros(4410), 44100, "pcm16")
+    rep = render(ChannelConfig(), native, tmp_path / "o3.wav", allow_resample=False)
+    assert rep["resampling"] == {"applied": False, "steps": [],
+                                 "summary": rep["resampling"]["summary"]}
+    assert "no resampling" in rep["resampling"]["summary"]

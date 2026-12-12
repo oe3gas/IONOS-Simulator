@@ -72,6 +72,16 @@ directions of a duplex link never fade identically. Route 0 keeps the seed you g
   and counts every correction (`drift -dropped/+inserted` in the status line).
 * `--rate` (default 48000) is the device rate. The engines run at 44.1 kHz like the Teensy; the audio is
   resampled in and out with the band-limited resampler from step 4 (error below −90 dB).
+* Resampling is never silent: at start `ionos live` prints the rate chain (e.g. `rates: input 48000 Hz
+  -> engine 44100 Hz -> output 48000 Hz (RESAMPLED: ...)`), the status line shows
+  `48000<->44100 Hz RESAMPLED` or `44100 Hz native`, and the telemetry/JSON status has `engine_rate` and a
+  `resampling` list. `--rate 44100` avoids resampling in the simulator; `--no-resample` refuses to start at
+  any other rate.
+* The operating system can also convert rates without telling the simulator: Windows in shared mode
+  (WASAPI/MME/DirectSound) resamples to the "Default Format" set in the Sound control panel (device Properties > Advanced), PipeWire and
+  PulseAudio resample to the graph rate, and macOS to the device rate in "Audio MIDI Setup". To avoid that,
+  set the device or virtual cable itself to the rate you pass with `--rate`, or use WASAPI exclusive mode
+  or ASIO. The simulator cannot detect conversions that happen outside it.
 * `--block` (default 256 frames) and `--latency low|high` trade latency against robustness. The status
   line shows the total latency: input buffer + engine (Compatibility 630.5 samples at 44.1 kHz) +
   resamplers + output buffer, typically 30–40 ms at 48 kHz and 256 frames.
