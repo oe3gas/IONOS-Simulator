@@ -3,7 +3,7 @@
 Basis: `IONOS_Software_Implementierungsspezifikation.md` (spec) and `HFSimulator-master.zip`,
 firmware `src/HFSim_BFD_2_06/HFSim_BFD_2_06.ino` (F, 2793 lines) with the bundled
 Teensy Audio Library `src/libraries/Audio` (v1.3).
-Created 2026-12-12; step 8 added 2026-12-12.
+Created 2026-12-12; step 8 added 2026-12-12; modem test lab (6b) added 2026-12-12.
 
 | Step | Status |
 |---|---|
@@ -12,8 +12,10 @@ Created 2026-12-12; step 8 added 2026-12-12.
 | 3. "Scientific Watterson" profile | done (PR 2) |
 | 4. Offline tool | done (PR 3) |
 | 5. Live audio | done (PR 4) |
-| 6. API and web GUI | part 1 (live page, API) in PR 6 |
-| 7–8 | open |
+| 6. API and web GUI | part 1 (live page, API) done (PR 6) |
+| 6b. Modem test lab | 6b.1 equal peak power SNR in PR 7; 6b.2–6b.4 open |
+| 6. part 2 (offline page, presets, diagnostics, help) | open, after 6b |
+| 7–8 | open (test lab of step 7 moved to 6b) |
 
 ## Steps
 
@@ -60,7 +62,23 @@ virtual cables on Windows/Linux/macOS.
 4-step start, spectrum, presets, offline page, diagnostics; loopback only.
 **Reference:** spec 6–7; FFT display F `PlotSpectrum` (1024 points, Hann).
 
-### 7. Legacy adapter, busy detector, test lab, release
+### 6b. Modem test lab (modem comparison reports)
+**Why:** the main use of the simulator is comparing HF data modems: ARQ throughput (bytes per minute)
+versus SNR in 3 kHz for WGN/MPG/MPM/MPP/MPD with several channel seeds per point, failed runs counted
+against the modem, payload growing with the SNR, as in the user's reference report (ARDOP vs. Data2g vs.
+VARA). Replaces the "test lab" part of step 6 part 2 and step 7.
+1. **Equal peak power SNR** (Scientific): `snr_reference = "rms" | "peak"`; peak = power of a sine with
+   the signal's peak amplitude (A²/2), measured during calibration or given (`signal_peak_dbfs`).
+2. **`ionos modemtest`**: drives two modem instances over their TCP host interfaces (ARDOP first:
+   command port 8515 / data port 8516; VARA 8300/8301 later) through the live duplex simulator; per run
+   channel, SNR, seed, payload, timeouts; results as JSONL/CSV with start/end, bytes delivered, session
+   time, outcome; resumable; fake modem for CI.
+3. **`ionos report`**: per channel a plot of bytes/min versus SNR (dB in 3 kHz) per modem, table with
+   B/min, ratios between modems and "runs done", conditions as footnote; PDF and PNG/CSV.
+4. **Test lab page** in the GUI: plan (modems, channels, SNR grid, seeds, payload table), estimated
+   duration in real time, progress, results and report.
+
+### 7. Legacy adapter, busy detector, release
 **Goal:** TCP line adapter with the original command syntax (STATUS/LEVEL/HELP, ACK, TEST3K/TEST6K),
 busy detector, test lab (sweeps with spread), PyInstaller packages per OS, documentation and test report.
 **Reference:** F 1030–1255, 1257–1380, 1569–1640, 2610 ff., 2693–2793 (parser, busy, PrintHelp);

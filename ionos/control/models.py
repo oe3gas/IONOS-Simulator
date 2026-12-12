@@ -45,6 +45,13 @@ class ChannelConfig:
     # calibration_s seconds that contain signal.
     signal_rms_dbfs: Optional[float] = None
     calibration_s: float = 2.0
+    # Scientific only: what the SNR refers to. "rms": long-term average signal power.
+    # "peak" ("equal peak power"): the power of a sine with the signal's peak amplitude,
+    # A_peak^2 / 2, so that modems with a high crest factor are not favoured.
+    snr_reference: str = "rms"
+    # Scientific, snr_reference="peak": peak amplitude of the wanted signal in dBFS (in the
+    # measurement band, before the channel). None = measured during calibration_s, then frozen.
+    signal_peak_dbfs: Optional[float] = None
     # Scientific only: user-defined paths as a tuple of dicts with the keys
     # delay_ms, power_db, spread_hz (2-sigma width) and optionally shift_hz.
     custom_paths: Optional[tuple] = None
@@ -95,6 +102,9 @@ class ChannelConfig:
                  "in the compatibility profile offset/FM exist only for WGN")
         need(self.custom_paths is None, "custom_paths is only available in the scientific profile")
         need(self.signal_rms_dbfs is None, "signal_rms_dbfs is only available in the scientific profile")
+        need(self.snr_reference == "rms",
+             "snr_reference 'peak' (equal peak power) is only available in the scientific profile")
+        need(self.signal_peak_dbfs is None, "signal_peak_dbfs is only available in the scientific profile")
 
     def _validate_scientific(self, need):
         need(self.channel in CHANNELS + ("CUSTOM",), f"channel must be one of {CHANNELS} or CUSTOM")
@@ -112,6 +122,13 @@ class ChannelConfig:
         need(self.signal_rms_dbfs is None or (_num(self.signal_rms_dbfs) and -100 <= self.signal_rms_dbfs <= 0),
              "signal_rms_dbfs: -100..0 dBFS or None")
         need(_num(self.calibration_s) and 0.1 <= self.calibration_s <= 60, "calibration_s: 0.1..60")
+        need(self.snr_reference in ("rms", "peak"), "snr_reference: rms or peak")
+        need(self.signal_peak_dbfs is None or (_num(self.signal_peak_dbfs) and -100 <= self.signal_peak_dbfs <= 0),
+             "signal_peak_dbfs: -100..0 dBFS or None")
+        need(self.snr_reference == "peak" or self.signal_peak_dbfs is None,
+             "signal_peak_dbfs needs snr_reference='peak'")
+        need(self.snr_reference == "rms" or self.signal_rms_dbfs is None,
+             "signal_rms_dbfs needs snr_reference='rms' (use signal_peak_dbfs for 'peak')")
         need(self.startup == "warm", "scientific always starts settled (startup=warm)")
         if self.custom_paths is not None:
             need(isinstance(self.custom_paths, (tuple, list)) and 1 <= len(self.custom_paths) <= 8,

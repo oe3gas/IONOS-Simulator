@@ -151,6 +151,10 @@
         <label class="field"><span class="lbl">Core rate</span><select class="mono" disabled><option>44100 Hz (fixed)</option></select></label>
         <label class="field"><span class="lbl" data-i18n="block_size">Block size</span><select id="block" class="mono"></select></label>
       </div>
+      <label class="field" id="ref-field"><span class="lbl ab tip" tabindex="0" data-tip="Scientific profile. RMS: SNR relative to the average signal power. Peak (equal peak power): relative to the power of a sine with the signal's peak amplitude, A²/2, as used in modem comparisons, so a high crest factor gives no advantage.">SNR reference</span>
+        <select id="snr-ref"><option value="rms">RMS (average power)</option><option value="peak">Peak (equal peak power)</option></select></label>
+      <label class="field" id="peak-field"><span class="lbl ab tip" tabindex="0" data-tip="Peak amplitude of your signal in dBFS. Empty = measured during the calibration time, then frozen.">Signal peak (dBFS, Scientific)</span>
+        <input type="number" id="sig-peak" min="-100" max="0" step="0.1" class="mono" placeholder="auto"></label>
       <label class="field" id="cal-field"><span class="lbl ab tip" tabindex="0" data-tip="Scientific profile: long-term RMS of your signal in dBFS. Empty = measured automatically during the calibration time, then frozen.">Signal RMS (dBFS, Scientific)</span>
         <input type="number" id="sig-rms" min="-100" max="0" step="0.1" class="mono" placeholder="auto"></label>
       <span class="small muted" id="cal-note"></span>
