@@ -1,20 +1,20 @@
 # IONOS-Sim
 
-Software-Nachbau des IONOS HF-Kanalsimulators (Firmware 2.06) für Modemtests.
-Stand: Schritt 1 + 2 des Umsetzungsplans, also der Offline-DSP-Kern im Profil
-**IONOS Compatibility**. Noch ohne Audio-Geräte, CLI, API und GUI.
+Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing.
+Status: steps 1–2 of the implementation plan (`docs/plan/implementation-plan.md`), i.e. the offline DSP core
+in the **IONOS Compatibility** profile. No audio devices, CLI, API or GUI yet.
 
-## Installation (Entwicklung)
+## Installation (development)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 python -m pytest -q
-# optional mit Abgleich gegen die Firmware:
-IONOS_REF=/pfad/zu/HFSimulator-master python -m pytest -q
+# optionally including the comparison against the firmware:
+IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
 ```
 
-## Beispiel
+## Example
 
 ```python
 import numpy as np
@@ -28,24 +28,24 @@ y = eng.process(x)          # (n, 2): CH1 OUT, CH2 OUT, float +-1
 print(eng.status())
 ```
 
-Kanäle: WGN, MPG, MPM, MPP, MPD; 2/4 Pfade; 3000/6000 Hz; SNR −40…+40 dB;
-Flat Fade; Offset und FM (nur WGN).
+Channels: WGN, MPG, MPM, MPP, MPD; 2/4 paths; 3000/6000 Hz; SNR −40…+40 dB; flat fade; offset and FM
+(WGN only).
 
-## Aufbau
+## Layout
 
-* `ionos/dsp/teensy.py`: Teensy-Audio-Bausteine (FIR Q15, Mixer, Multiply, Sinus/FM,
-  NoiseWhite, Delay, random())
-* `ionos/dsp/compat.py`: Signalgraph der Firmware und Steuerlogik (Doppler, S:N, Fade)
-* `ionos/dsp/constants.json`: Koeffizienten aus Firmware und Bibliothek (`tools/extract_constants.py`)
-* `ionos/control/models.py`: validierte Konfiguration
-* `docs/adr/0001-…`: Architekturentscheidungen; `docs/compat-abweichungen.md`: Quellen,
-  Messwerte, bekannte Abweichungen
+* `ionos/dsp/teensy.py`: Teensy audio building blocks (FIR Q15, mixer, multiply, sine/FM, NoiseWhite, delay,
+  random())
+* `ionos/dsp/compat.py`: firmware signal graph and control logic (Doppler, S:N, fade)
+* `ionos/dsp/constants.json`: coefficients from firmware and library (`tools/extract_constants.py`)
+* `ionos/control/models.py`: validated configuration
+* `docs/adr/0001-…`: architecture decisions; `docs/compat-deviations.md`: sources, measurements, known
+  deviations
 
-Status: **Software-validiert, Hardwaregleichheit nicht nachgewiesen.**
+Status: **software-validated, hardware equivalence not demonstrated.**
 
-## Lizenzen
+## Licenses
 
-MIT. Übernommene Koeffizienten stammen aus der IONOS-Firmware (MIT, Amateur Radio Safety
-Foundation, Inc.), die Sinustabelle aus der Teensy Audio Library (MIT, Paul Stoffregen/PJRC),
-siehe `LICENSES/`. Der random()-Algorithmus (avr-libc 1.6.4 / Park-Miller) ist eigenständig
-nachimplementiert, es wurde kein Code aus dem LGPL-lizenzierten Teensy-Core übernommen.
+MIT. Coefficients taken from the IONOS firmware (MIT, Amateur Radio Safety Foundation, Inc.) and the sine table
+from the Teensy Audio Library (MIT, Paul Stoffregen/PJRC), see `LICENSES/`. The random() algorithm
+(avr-libc 1.6.4 / Park-Miller) was re-implemented independently; no code from the LGPL-licensed Teensy core
+was copied.

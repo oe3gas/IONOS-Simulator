@@ -1,21 +1,21 @@
-"""Nachbau der Teensy-Audio-Bausteine, die die IONOS-Firmware 2.06 verwendet.
+"""Re-implementation of the Teensy audio building blocks used by IONOS firmware 2.06.
 
-Alles rechnet wie das Original im int16-Format mit Blöcken zu 128 Samples
-(AUDIO_BLOCK_SAMPLES) bei 44100 Hz (AUDIO_SAMPLE_RATE_EXACT, Teensy-4-Core).
+Like the original, everything computes in int16 with blocks of 128 samples
+(AUDIO_BLOCK_SAMPLES) at 44100 Hz (AUDIO_SAMPLE_RATE_EXACT, Teensy 4 core).
 
-Referenzen (Teensy Audio Library v1.3 im Archiv, src/libraries/Audio):
+References (Teensy Audio Library v1.3 in the archive, src/libraries/Audio):
   filter_fir.*        -> FirQ15            (arm_fir_fast_q15)
   mixer.cpp/.h        -> Mixer4, Amplifier (Q16-Gain, ssat16, qadd16)
   effect_multiply.cpp -> Multiply          ((a*b)>>15, ssat16)
   synth_sine.*        -> Sine, SineModulated
   synth_whitenoise.*  -> NoiseWhite        (Park-Miller, 16807)
   effect_delay.*      -> Delay
-Teensy-Core (cores/teensy4): AudioStream.* (Update-Reihenfolge, transmit),
-WMath.cpp (random()) -> TeensyRandom. Der Core liegt nicht im Archiv; die
-Werte stammen aus PaulStoffregen/cores (Tag 1.62 bzw. master).
+Teensy core (cores/teensy4): AudioStream.* (update order, transmit),
+WMath.cpp (random()) -> TeensyRandom. The core is not part of the archive; the
+values come from PaulStoffregen/cores (tag 1.62 or master).
 
-Ein Block ist ein numpy-Array int16 der Länge 128 oder None ("kein Block",
-wie ein NULL-Pointer im Original).
+A block is an int16 numpy array of length 128, or None ("no block", like a
+NULL pointer in the original).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def ssat16(x: np.ndarray) -> np.ndarray:
 
 
 def float_to_q16(gain: float) -> int:
-    """mixer.h: multiplier = gain * 65536.0f (float, dann Abschneiden Richtung 0)."""
+    """mixer.h: multiplier = gain * 65536.0f (float, then truncation toward zero)."""
     g = np.float32(gain)
     if g > 32767.0:
         g = np.float32(32767.0)
@@ -50,13 +50,13 @@ def wrap_int32(x: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Zufallsgeneratoren
+# Random number generators
 # ---------------------------------------------------------------------------
 class TeensyRandom:
-    """random() aus cores/teensy4/WMath.cpp (Algorithmus aus avr-libc 1.6.4).
+    """random() from cores/teensy4/WMath.cpp (algorithm from avr-libc 1.6.4).
 
-    Startwert 0 bedeutet wie im Original: erster Aufruf rechnet mit 123459876.
-    Die Firmware ruft nie randomSeed() auf.
+    Seed 0 behaves as in the original: the first call uses 123459876.
+    The firmware never calls randomSeed().
     """
 
     def __init__(self, seed: int = 0):
@@ -68,7 +68,7 @@ class TeensyRandom:
             x -= 2**32
         if x == 0:
             x = 123459876
-        # C-Division schneidet Richtung 0 ab
+        # C division truncates toward zero
         hi = int(x / 127773) if x >= 0 else -int(-x / 127773)
         lo = x - hi * 127773
         x = 16807 * lo - 2836 * hi
@@ -78,7 +78,7 @@ class TeensyRandom:
         return x
 
     def randint(self, howsmall: int, howbig: int) -> int:
-        """random(howsmall, howbig): Ergebnis in [howsmall, howbig)."""
+        """random(howsmall, howbig): result in [howsmall, howbig)."""
         if howsmall >= howbig:
             return howsmall
         diff = howbig - howsmall
@@ -90,19 +90,19 @@ _PM_A = 16807
 
 
 class NoiseWhite:
-    """AudioSynthNoiseWhite (Cortex-M7-Zweig).
+    """AudioSynthNoiseWhite (Cortex-M7 branch).
 
-    Zustand: Lehmer/Park-Miller-LCG, lo <- 16807*lo mod (2^31-1), Startwert
-    1 + instance_count (bei der IONOS-Firmware: 1). Ausgabe je Sample:
-    (level * int16(lo & 0xFFFF)) >> 16, also GLEICHVERTEILT, nicht gaußförmig.
+    State: Lehmer/Park-Miller LCG, lo <- 16807*lo mod (2^31-1), seed
+    1 + instance_count (1 for the IONOS firmware). Output per sample:
+    (level * int16(lo & 0xFFFF)) >> 16, i.e. UNIFORMLY distributed, not Gaussian.
     """
 
-    # Sprungmultiplikatoren a^k mod M für k = 1..128 (vektorisierte Berechnung)
+    # jump multipliers a^k mod M for k = 1..128 (vectorized computation)
     _JUMP = np.array([pow(_PM_A, k, _PM_M) for k in range(1, BLOCK + 1)], dtype=np.int64)
 
     def __init__(self, seed: int = 1):
         if not 0 < seed < _PM_M:
-            raise ValueError("Rauschstartwert muss in 1..2^31-2 liegen")
+            raise ValueError("noise seed must be in 1..2^31-2")
         self.seed = int(seed)
         self.level = 0
 
@@ -113,7 +113,7 @@ class NoiseWhite:
     def update(self) -> Block:
         if self.level == 0:
             return None
-        states = (self._JUMP * self.seed) % _PM_M  # passt in int64 (< 2^62)
+        states = (self._JUMP * self.seed) % _PM_M  # fits in int64 (< 2^62)
         self.seed = int(states[-1])
         low16 = (states & 0xFFFF).astype(np.int64)
         low16 = np.where(low16 >= 0x8000, low16 - 0x10000, low16)
@@ -122,15 +122,15 @@ class NoiseWhite:
 
 
 # ---------------------------------------------------------------------------
-# Signalverarbeitung
+# Signal processing
 # ---------------------------------------------------------------------------
 class FirQ15:
-    """AudioFilterFIR mit arm_fir_fast_q15.
+    """AudioFilterFIR with arm_fir_fast_q15.
 
-    CMSIS erwartet die Koeffizienten zeitlich umgekehrt: Das Array c wirkt als
-    Impulsantwort h[j] = c[N-1-j]. Akkumulator 32 bit (läuft über, ohne
-    Sättigung), Ergebnis (acc >> 15) auf int16 gesättigt.
-    begin() setzt den Filterzustand auf 0 (arm_fir_init_q15).
+    CMSIS expects the coefficients time-reversed: the array c acts as impulse
+    response h[j] = c[N-1-j]. 32-bit accumulator (wraps, no saturation), result
+    (acc >> 15) saturated to int16. begin() clears the filter state
+    (arm_fir_init_q15).
     """
 
     def __init__(self):
@@ -140,7 +140,7 @@ class FirQ15:
     def begin(self, coeffs_q15) -> None:
         c = np.asarray(coeffs_q15, dtype=np.int64)
         if len(c) % 2 or len(c) < 4:
-            raise ValueError("Teensy FIR braucht eine gerade Tap-Zahl >= 4")
+            raise ValueError("Teensy FIR needs an even number of taps >= 4")
         self.h = c[::-1].copy()
         self.state = np.zeros(len(c) - 1, dtype=np.int64)
 
@@ -155,14 +155,14 @@ class FirQ15:
         if block is None or self.h is None:
             return None
         x = np.concatenate([self.state, block.astype(np.int64)])
-        acc = np.convolve(x, self.h, mode="valid")  # Länge 128
+        acc = np.convolve(x, self.h, mode="valid")  # length 128
         self.state = x[-(len(self.h) - 1):]
         acc = wrap_int32(acc)
         return ssat16(acc >> 15)
 
 
 class Mixer4:
-    """AudioMixer4 (Cortex-M7): Gain als Q16, Sättigung je Eingang und je Addition."""
+    """AudioMixer4 (Cortex-M7): gain as Q16, saturation per input and per addition."""
 
     UNITY = 65536
 
@@ -174,7 +174,7 @@ class Mixer4:
 
     @staticmethod
     def _apply(block: np.ndarray, mult: int) -> np.ndarray:
-        # signed_multiply_32x16b: (mult * x) >> 16, dann ssat16
+        # signed_multiply_32x16b: (mult * x) >> 16, then ssat16
         return ssat16((np.int64(mult) * block.astype(np.int64)) >> 16)
 
     def process(self, inputs) -> Block:
@@ -193,7 +193,7 @@ class Mixer4:
 
 
 class Amplifier:
-    """AudioAmplifier: Gain 0 sendet keinen Block, Gain 1 reicht unverändert durch."""
+    """AudioAmplifier: gain 0 sends no block, gain 1 passes the block unchanged."""
 
     def __init__(self):
         self.multiplier = 65536
@@ -210,14 +210,14 @@ class Amplifier:
 
 
 def multiply(a: Block, b: Block) -> Block:
-    """AudioEffectMultiply: ssat16((a*b) >> 15); ohne beide Eingänge kein Ausgang."""
+    """AudioEffectMultiply: ssat16((a*b) >> 15); no output unless both inputs exist."""
     if a is None or b is None:
         return None
     return ssat16((a.astype(np.int32) * b.astype(np.int32)) >> 15)
 
 
 class Sine:
-    """AudioSynthWaveformSine, Tabelleninterpolation, 32-bit Phasenakkumulator."""
+    """AudioSynthWaveformSine: table interpolation, 32-bit phase accumulator."""
 
     def __init__(self, table, max_freq: float = FS / 2):
         self.table = np.asarray(table, dtype=np.int64)
@@ -251,7 +251,7 @@ class Sine:
 
 
 class SineModulated(Sine):
-    """AudioSynthWaveformSineModulated: lineare FM,
+    """AudioSynthWaveformSineModulated: linear FM,
     ph += inc + (smmul(inc, mod << 16) << 1)  ~  inc * (1 + mod/32768)."""
 
     def __init__(self, table):
@@ -261,7 +261,7 @@ class SineModulated(Sine):
         if mod is None:
             return self.update()
         inc = self.phase_increment
-        inc_s = inc - 2**32 if inc >= 2**31 else inc  # als int32 übergeben
+        inc_s = inc - 2**32 if inc >= 2**31 else inc  # passed as int32
         m = mod.astype(np.int64) << 16
         delta = ((inc_s * m) >> 32) << 1
         steps = (inc + delta) & 0xFFFFFFFF
@@ -271,12 +271,11 @@ class SineModulated(Sine):
 
 
 class Delay:
-    """AudioEffectDelay mit bis zu 8 Abgriffen.
+    """AudioEffectDelay with up to 8 taps.
 
-    Verzögerung in Samples: n = (ms * 44100/1000) + 0.5, abgeschnitten.
-    Fehlende Blöcke in der Warteschlange gelten als Stille; liegt ein
-    Abgriff genau auf einer Blockgrenze und fehlt der Block, wird nichts
-    gesendet (wie im Original).
+    Delay in samples: n = (ms * 44100/1000) + 0.5, truncated. Missing blocks
+    in the queue count as silence; if a tap falls exactly on a block boundary
+    and the block is missing, nothing is sent (as in the original).
     """
 
     def __init__(self, max_blocks: int = 16):
@@ -293,7 +292,7 @@ class Delay:
         needed = n // BLOCK + 2
         if needed > self.queue.maxlen:
             self.queue = deque(list(self.queue), maxlen=needed)
-            # vorne mit None auffüllen, Reihenfolge (alt -> neu) bleibt
+            # pad the front with None, order (old -> new) is kept
             while len(self.queue) < needed:
                 self.queue.appendleft(None)
         self.position[channel] = n

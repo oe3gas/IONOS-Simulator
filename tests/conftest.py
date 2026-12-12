@@ -10,7 +10,7 @@ FS = 44100
 
 
 def analytic(x):
-    """Analytisches Signal per FFT (nur für Messungen in Tests)."""
+    """Analytic signal via FFT (for measurements in tests only)."""
     n = len(x)
     X = np.fft.fft(x)
     h = np.zeros(n)

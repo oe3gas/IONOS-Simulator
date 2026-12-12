@@ -1,11 +1,10 @@
-"""Erzeugt ionos/dsp/constants.json aus der Spezifikation (Anhang A) und der
-Teensy-Audio-Bibliothek im Referenzarchiv.
+"""Generates ionos/dsp/constants.json from the specification (appendix A) and the
+Teensy audio library in the reference archive.
 
-Aufruf (Pfade als Argumente, Referenzarchiv nur lesen):
+Usage (paths as arguments, the reference archive is only read):
     python3 -I tools/extract_constants.py SPEC.md HFSimulator-master/ ionos/dsp/constants.json
 
-Prüft zusätzlich, dass jedes Array der Spezifikation exakt mit der Firmware
-übereinstimmt.
+Also checks that every array in the specification matches the firmware exactly.
 """
 import hashlib
 import json
@@ -29,10 +28,10 @@ def main(spec_path, ref_root, out_path):
     for name, values in data["arrays"].items():
         m = re.search(r"\b" + re.escape(name) + r"\s*\[[^\]]*\]\s*=?\s*\{(.*?)\}", fw, re.S)
         if not m:
-            raise SystemExit(f"{name}: nicht in der Firmware gefunden")
+            raise SystemExit(f"{name}: not found in the firmware")
         fw_vals = numbers(m.group(1))
         if fw_vals != values:
-            raise SystemExit(f"{name}: Spezifikation weicht von der Firmware ab")
+            raise SystemExit(f"{name}: specification differs from the firmware")
 
     waves = (ref / "src/libraries/Audio/data_waveforms.c").read_text(encoding="utf-8")
     m = re.search(r"AudioWaveformSine\[257\]\s*=\s*\{(.*?)\}", waves, re.S)
@@ -47,7 +46,7 @@ def main(spec_path, ref_root, out_path):
             "teensy_audio_library": "src/libraries/Audio (library.properties version=1.3)",
             "sine_table_source": "src/libraries/Audio/data_waveforms.c AudioWaveformSine[257]",
             "licenses": "Firmware: MIT, Amateur Radio Safety Foundation, Inc.; "
-                        "Teensy Audio Library: MIT, Paul Stoffregen / PJRC. Siehe LICENSES/.",
+                        "Teensy Audio Library: MIT, Paul Stoffregen / PJRC. See LICENSES/.",
         },
         "arrays": data["arrays"],
         "teensy_sine_table": sine,
