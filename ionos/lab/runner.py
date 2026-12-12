@@ -26,6 +26,7 @@ from .plan import ModemSpec, TestPlan
 
 RESULTS = "results.jsonl"
 CALIBRATION = "calibration.json"
+HOT_PEAK_DBFS = -6.0          # calibration warns above this modem peak level (no headroom for noise)
 PEAK_FROM_PREF_DB = 3.0103   # signal_peak_dbfs = p_ref_dbfs + 3.01 (p_ref = A_peak^2 / 2)
 
 
@@ -53,8 +54,12 @@ def status_text(info: dict, levels: Dict[str, dict], width: int = 20) -> str:
     n = int(round(frac * width))
     bar = "[" + "#" * n + "-" * (width - n) + "]"
     ptt = info.get("ptt") or {}
-    lv = " | ".join(f"{label} in {_db((levels.get(d) or {}).get('in_dbfs'))} out {_db((levels.get(d) or {}).get('out_dbfs'))} dBFS"
-                    for d, label in (("a_to_b", "A->B"), ("b_to_a", "B->A")))
+    def one(d, label):
+        lv_d = levels.get(d) or {}
+        clip = (info.get("clipped") or {}).get(d)
+        return (f"{label} in {_db(lv_d.get('in_dbfs'))} out {_db(lv_d.get('out_dbfs'))} dBFS"
+                + (f" CLIP {clip}" if clip else ""))
+    lv = " | ".join(one(d, label) for d, label in (("a_to_b", "A->B"), ("b_to_a", "B->A")))
     return (f"{info['phase']:<10} {bar} {what} {info['elapsed_s']:.0f} s | "
             f"tx A {ptt.get('a', 0)}x B {ptt.get('b', 0)}x | {lv}")
 
@@ -209,6 +214,7 @@ class Runner:
         self._fakes: List[object] = []
         self.stop_requested = False     # set from another thread; checked between runs
         self.live = live                # status line writer (CLI); the GUI reads progress["status"]
+        self._clip_start: Optional[Dict[str, Optional[int]]] = None
         self.progress = {"done": 0, "total": 0, "recorded": 0, "current": None, "status": None}
 
     # ------------------------------------------------------------ results
@@ -249,11 +255,27 @@ class Runner:
                     f"bandwidth {r.get('modem_bandwidth')!r}, but the plan has type {typ!r}, bandwidth {bw!r}. "
                     "Use a new output directory (or delete the old results).")
 
+    def _clip_counts(self) -> Dict[str, Optional[int]]:
+        try:
+            return {d: self.control.levels(d).get("clipped") for d in DIRECTIONS}
+        except Exception:   # a status read must never stop a run
+            return {d: None for d in DIRECTIONS}
+
+    def _clipped_since(self, start: Dict[str, Optional[int]]) -> Dict[str, Optional[int]]:
+        now = self._clip_counts()
+        return {d: (now[d] - start[d]) if now[d] is not None and start.get(d) is not None else None
+                for d in DIRECTIONS}
+
     def _status(self, info: dict) -> None:
         try:
             levels = {d: self.control.levels(d) for d in DIRECTIONS}
         except Exception:   # a status read must never stop a run
             levels = {}
+        if self._clip_start is not None:
+            info = {**info, "clipped": {d: (levels.get(d) or {}).get("clipped") - self._clip_start[d]
+                                        if (levels.get(d) or {}).get("clipped") is not None
+                                        and self._clip_start.get(d) is not None else None
+                                        for d in DIRECTIONS}}
         text = status_text(info, levels)
         self.progress["status"] = {**info, "levels": levels, "text": text}
         if self.live:
@@ -300,7 +322,9 @@ class Runner:
         p = self.plan
         self.log("calibrating the peak level of both modems (short transfer at the highest SNR) ...")
         self._configure(p.channels[0], max(p.snr_db), p.seeds[0])
+        self._clip_start = self._clip_counts()
         res = pair.run_transfer(payload(1024, 0), p.connect_timeout_s, p.run_timeout(1024), progress=self._status)
+        clipped = self._clipped_since(self._clip_start)
         self._end_status()
         peak = {}
         for d in DIRECTIONS:
@@ -309,9 +333,17 @@ class Runner:
                 raise ModemError(f"calibration failed: no signal seen on {d} ({res['outcome']}: {res['message']}). "
                                  "Check the audio routing between modems and simulator.")
             peak[d] = round(st["p_ref_dbfs"] + PEAK_FROM_PREF_DB, 2)
+        hot = {d: v for d, v in peak.items() if v > HOT_PEAK_DBFS}
+        if hot or any(clipped.values()):
+            # Not fatal: the levels are what the modems send. But the simulator adds noise and fading on
+            # top, so a modem near full scale clips at the simulator output and the far modem fails.
+            self.log(f"WARNING: modem drive level too high (peak {hot or peak} dBFS"
+                     + (f", clipped samples {clipped}" if any(clipped.values()) else "")
+                     + f"). Lower the modem TX level to a peak of about -12 dBFS (at most {HOT_PEAK_DBFS:g} dBFS), "
+                     "then start again with a new output directory.")
         self.peak = peak
-        f.write_text(json.dumps({"signal_peak_dbfs": peak, "measured_at": _now(), "transfer": res}, indent=2),
-                     encoding="utf-8")
+        f.write_text(json.dumps({"signal_peak_dbfs": peak, "measured_at": _now(), "transfer": res,
+                                 "clipped_samples": clipped}, indent=2), encoding="utf-8")
         self.log(f"peak levels: {peak} (saved to {CALIBRATION})")
 
     # ------------------------------------------------------------ main loop
@@ -358,8 +390,10 @@ class Runner:
         p = self.plan
         self._configure(r["channel"], r["snr_db"], r["seed"])
         started = _now()
+        self._clip_start = self._clip_counts()
         res = pair.run_transfer(payload(r["payload_bytes"], r["seed"]), p.connect_timeout_s,
                                 p.run_timeout(r["payload_bytes"]), progress=self._status)
+        clipped = self._clipped_since(self._clip_start)
         self._end_status()
         st = {d: self.control.status(d) for d in DIRECTIONS}
         row = {**r, **res, "started_at": started, "modem_type": spec.type, "modem_version": pair.version,
@@ -369,12 +403,14 @@ class Runner:
                "seed_b_to_a": r["seed"] + p.reverse_seed_offset,
                "signal_peak_dbfs": self.peak,
                "snr_measured_db": {d: st[d].get("snr_measured_db") for d in DIRECTIONS},
+               "clipped_samples": clipped,
                "bytes_per_min": round(res["bytes_delivered"] * 60 / res["session_s"], 1)
                if res["complete"] and res["session_s"] else 0.0}
         self._append(row)
         self.log(f"[{i + 1:>4}/{total}] {r['modem']} {r['channel']} {r['snr_db']:+g} dB seed {r['seed']}: "
                  f"{res['outcome']}, {res['bytes_delivered']}/{r['payload_bytes']} B in {res['session_s']:.1f} s"
-                 + (f" = {row['bytes_per_min']:.0f} B/min" if res["complete"] else ""))
+                 + (f" = {row['bytes_per_min']:.0f} B/min" if res["complete"] else "")
+                 + (f" (simulator output clipped: {clipped})" if any(clipped.values()) else ""))
 
 
 def _now() -> str:

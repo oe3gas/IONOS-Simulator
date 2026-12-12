@@ -49,7 +49,14 @@ The SNR is set in the simulator bandwidth (default 3000 Hz, which is also the re
 
 Before the first run, a short calibration transfer at the highest SNR measures the peak level of both
 modems; the levels are stored in `calibration.json` and fixed for all runs. Keep the modem drive levels
-unchanged during a test. To give the levels yourself, set `signal_peak_dbfs` in the plan
+unchanged during a test.
+
+Leave headroom: the simulator adds noise and fading to the modem signal, so a modem that sends near full
+scale clips at the simulator output, and the far modem then fails to decode (ardopcf reports "input
+signal is probably clipping"). Set the modem TX level to a peak of about -12 dBFS. The calibration warns
+above -6 dBFS or when the simulator output clipped; the status line shows `CLIP n` and every result line
+has the clipped samples per direction as `clipped_samples`. After changing the level, start with a new
+output directory (or delete `calibration.json`). To give the levels yourself, set `signal_peak_dbfs` in the plan
 (`{"a_to_b": -6.0, "b_to_a": -6.0}`) or edit `calibration.json`.
 
 ## Set-up
@@ -105,11 +112,13 @@ devices in `~/.asoundrc` (modem TX mono, modem RX stereo, both 44100 Hz; the sim
 writes stereo):
 
 ```
-pcm.a_tx { type plug; slave { pcm "hw:4,0"; rate 44100; channels 1 } }
+pcm.a_tx { type plug; slave { pcm "hw:4,0"; rate 44100; channels 1 } ttable.0.0 0.25 }
 pcm.a_rx { type plug; slave { pcm "hw:7,1"; rate 44100; channels 2 } }
-pcm.b_tx { type plug; slave { pcm "hw:6,0"; rate 44100; channels 1 } }
+pcm.b_tx { type plug; slave { pcm "hw:6,0"; rate 44100; channels 1 } ttable.0.0 0.25 }
 pcm.b_rx { type plug; slave { pcm "hw:5,1"; rate 44100; channels 2 } }
 ```
+
+`ttable.0.0 0.25` takes the left channel of the modem at -12 dB; ardopcf sends near full scale otherwise.
 
 Modem A then uses `a_rx`/`a_tx`, modem B `b_rx`/`b_tx` (ardopcf: `ardopcf 8515 a_rx a_tx`), and the plan
 uses `"control": {"type": "local", "devices": {"a_to_b": {"input": "hw:4,1", "output": "hw:5,0"},

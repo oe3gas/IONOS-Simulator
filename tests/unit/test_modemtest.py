@@ -196,3 +196,26 @@ def test_runner_refuses_results_of_another_modem_type(tmp_path):
     from ionos.lab.ardop import ModemError
     with pytest.raises(ModemError, match="new output directory"):
         Runner(real, tmp_path, control=FakeControl(), log=lambda s: None).run()
+
+
+def test_calibration_warns_about_hot_modem_levels(tmp_path):
+    class HotControl(FakeControl):
+        def status(self, direction):
+            return {**super().status(direction), "p_ref_dbfs": -3.5}     # modem peak about -0.5 dBFS
+    plan = fake_plan(channels=["WGN"], seeds=[1], snr_db=[30])
+    lines = []
+    assert Runner(plan, tmp_path, control=HotControl(), log=lines.append).run() == 1
+    assert any(x.startswith("WARNING: modem drive level too high") for x in lines)
+    lines.clear()
+    assert Runner(plan, tmp_path / "ok", control=FakeControl(), log=lines.append).run() == 1
+    assert not any("WARNING" in x for x in lines)
+    row = json.loads((tmp_path / "ok" / RESULTS).read_text().splitlines()[0])
+    assert row["clipped_samples"] == {"a_to_b": None, "b_to_a": None}
+
+
+def test_status_text_shows_clipping():
+    from ionos.lab.runner import status_text
+    info = {"phase": "transfer", "elapsed_s": 3.0, "limit_s": 30.0, "bytes_rx": 0, "bytes_total": 10,
+            "ptt": {}, "clipped": {"a_to_b": 120, "b_to_a": 0}}
+    text = status_text(info, {})
+    assert "A->B in   ---  out   ---  dBFS CLIP 120" in text and text.count("CLIP") == 1

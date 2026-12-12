@@ -44,7 +44,7 @@ class ChannelControl:
 
     def levels(self, direction: str) -> dict:
         """RMS level at the simulator input and output in dBFS (None = no signal or not known)."""
-        return {"in_dbfs": None, "out_dbfs": None}
+        return {"in_dbfs": None, "out_dbfs": None, "clipped": None}
 
     def describe(self) -> dict:
         return {"type": self.kind}
@@ -172,7 +172,8 @@ def _levels(tel: dict) -> dict:
     def first(key):
         v = tel.get(key) or [None]
         return v[0] if isinstance(v, list) and v else None
-    return {"in_dbfs": first("input_rms_dbfs"), "out_dbfs": first("output_rms_dbfs")}
+    return {"in_dbfs": first("input_rms_dbfs"), "out_dbfs": first("output_rms_dbfs"),
+            "clipped": tel.get("clipped_samples")}
 
 
 def make_control(spec: dict, backend_factory=None) -> ChannelControl:
