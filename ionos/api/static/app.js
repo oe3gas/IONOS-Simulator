@@ -112,6 +112,7 @@ function pickProfile(p) {
   const ch = { profile: p };
   if (p === 'compatibility') {
     ch.snr_db = Math.round(c.snr_db); ch.signal_rms_dbfs = null; ch.custom_paths = null;
+    ch.snr_reference = 'rms'; ch.signal_peak_dbfs = null;
     ch.fade_depth_db = Math.round(c.fade_depth_db);
     const near = (v, set) => set.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a, set[0]);
     ch.fade_rate_hz = near(c.fade_rate_hz, S.opts.rates_hz); ch.fm_rate_hz = near(c.fm_rate_hz, S.opts.rates_hz);
@@ -196,8 +197,11 @@ function renderAdvanced() {
     : t('off_hint', 'Positive offset raises the frequency: 1500 Hz + 100 Hz -> 1600 Hz.');
   $('offset-note').className = 'small ' + (offDis ? 'warn-text' : 'muted');
   $('seed').value = c.seed; $('noise-en').checked = c.noise_enabled;
-  $('cal-field').hidden = isC;
+  const peak = c.snr_reference === 'peak';
+  $('ref-field').hidden = isC; $('snr-ref').value = c.snr_reference;
+  $('cal-field').hidden = isC || peak; $('peak-field').hidden = isC || !peak;
   $('sig-rms').value = c.signal_rms_dbfs === null ? '' : c.signal_rms_dbfs;
+  $('sig-peak').value = c.signal_peak_dbfs === null ? '' : c.signal_peak_dbfs;
   $('cal-note').textContent = isC
     ? t('cal_c', 'Compatibility: no calibration; the SNR depends on the input level like on the hardware.')
     : (c.signal_rms_dbfs === null ? `Auto: measured over ${c.calibration_s} s of signal, then frozen.` : 'Fixed reference level.');
@@ -259,7 +263,7 @@ function renderMetrics() {
   const crest = on && tel.output_rms_dbfs[0] !== null && tel.output_peak > 0 ? 20 * Math.log10(tel.output_peak) - tel.output_rms_dbfs[0] : null;
   const items = [
     metric(t('m_snr', 'SNR target / measured'), 'Target = set value. Measured = long-term ratio of the signal and noise components in the channel band since the last change. Not available during transmit pauses.',
-      `${g(c.snr_db)} / ${meas}`, on ? `${c.bandwidth_hz} Hz band · 3 kHz: ${fmt(r.snr_target_db_3khz)} / ${fmt(r.snr_measured_db_3khz)} dB` : t('na_stopped', 'not available while stopped')),
+      `${g(c.snr_db)} / ${meas}`, !on ? t('na_stopped', 'not available while stopped') : c.snr_reference === 'peak' ? `equal peak power · 3 kHz: ${fmt(r.snr_target_db_3khz)} / ${fmt(r.snr_measured_db_3khz)} dB` : on ? `${c.bandwidth_hz} Hz band · 3 kHz: ${fmt(r.snr_target_db_3khz)} / ${fmt(r.snr_measured_db_3khz)} dB` : t('na_stopped', 'not available while stopped')),
     metric(t('m_lat', 'Latency (internal)'), 'From the input callback to the output callback inside the simulator: buffers + resamplers + DSP. Device drivers and virtual cables add more.',
       on ? fmt(tel.latency_ms) + ' ms' : '—', lb ? `in ${fmt(lb.input_buffer)} · DSP ${fmt(lb.engine)} · rs ${fmt(lb.resampler_in + lb.resampler_out)} · out ${fmt(lb.output_buffer + lb.route_buffer)}` : '—'),
     metric(t('m_clip', 'Clipping'), 'Samples at full scale (±1) at the output since start. With clipping there is no SNR guarantee; reduce the input gain.',
@@ -464,6 +468,8 @@ function wire() {
   $('in-gain').addEventListener('change', (e) => putConfig({ ch1_in_level: Number(e.target.value), ch2_in_level: Number(e.target.value) }));
   $('out-gain').addEventListener('change', (e) => putConfig({ ch1_out_level: Number(e.target.value), ch2_out_level: Number(e.target.value) }));
   $('noise-en').addEventListener('change', (e) => putConfig({ noise_enabled: e.target.checked }));
+  $('snr-ref').addEventListener('change', (e) => putConfig({ snr_reference: e.target.value, signal_rms_dbfs: null, signal_peak_dbfs: null }));
+  $('sig-peak').addEventListener('change', (e) => putConfig({ signal_peak_dbfs: e.target.value === '' ? null : Number(e.target.value) }));
   $('sig-rms').addEventListener('change', (e) => putConfig({ signal_rms_dbfs: e.target.value === '' ? null : Number(e.target.value) }));
   $('reset-btn').addEventListener('click', async () => { try { onSnapshot(await api('POST', '/reset')); toast('Engines restarted.'); } catch (e) { showError(e.message); } });
   $('adv-toggle').addEventListener('click', () => { const open = $('adv').hidden; $('adv').hidden = !open; $('adv-toggle').setAttribute('aria-expanded', String(open)); $('adv-arrow').textContent = open ? '▾' : '▸'; });

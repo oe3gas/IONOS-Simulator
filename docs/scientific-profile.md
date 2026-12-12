@@ -29,6 +29,25 @@ input L/R -> input gains -> LP FIR (original 3/6 kHz design = measurement band)
 To convert the SNR to another noise bandwidth for white noise: SNR(B2) = SNR(B1) + 10·log10(B1/B2), e.g.
 3000 → 2500 Hz: +0.79 dB.
 
+## SNR reference: average or equal peak power
+
+`snr_reference` selects what the SNR refers to:
+
+* `"rms"` (default): the long-term average power of the wanted signal, P_ref (as above).
+* `"peak"` (equal peak power): the power of a sine with the signal's peak amplitude, P_ref = A_peak²/2.
+  A_peak is measured in the measurement band (after the input low-pass) during `calibration_s` and then
+  frozen, or given as `signal_peak_dbfs`. Modem comparisons use this so that a modem with a high crest
+  factor (e.g. OFDM) gets no advantage: at the same peak level it has less average power, and the
+  noise does not follow it down.
+
+For a sine both references give the same SNR. For a signal with crest factor C (dB) the average-power
+SNR is lower than the peak SNR by C − 3.01 dB; reports give both (`measured_db_rms`,
+`measured_db_peak`). The Compatibility profile always uses the average (like the hardware).
+
+```bash
+ionos render --profile scientific --snr-reference peak --channel MPM --snr 10 --input tx.wav --output rx.wav
+```
+
 ## Latency
 
 59.5 (LP) + 191 (Hilbert) + 1 (Lagrange look-ahead) = 251.5 samples (5.7 ms) plus the path delays.

@@ -29,7 +29,7 @@ def load_config(args, single: bool = True) -> ChannelConfig:
             raise ConfigError(f"--set expects key=value, got {item!r}")
         key, val = item.split("=", 1)
         data[key.strip()] = _value(val)
-    flags = [("profile", "profile")]
+    flags = [("profile", "profile"), ("snr_reference", "snr_reference")]
     if single:
         flags += [("channel", "channel"), ("snr", "snr_db"), ("paths", "paths"),
                   ("bandwidth", "bandwidth_hz"), ("seed", "seed")]
@@ -56,6 +56,9 @@ def _config_flags(p: argparse.ArgumentParser, single: bool = True):
         p.add_argument("--paths", type=int, choices=(2, 4))
         p.add_argument("--bandwidth", type=int, choices=(3000, 6000))
         p.add_argument("--seed", type=int)
+    p.add_argument("--snr-reference", choices=("rms", "peak"),
+                   help="scientific profile: SNR relative to the average (rms) or to the peak power "
+                        "(peak = equal peak power, A_peak^2/2)")
 
 
 def _common(p: argparse.ArgumentParser, single: bool = True):

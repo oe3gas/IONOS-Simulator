@@ -216,3 +216,48 @@ def test_factory_picks_profile():
     from ionos.dsp.compat import CompatEngine
     assert isinstance(create_engine(ChannelConfig()), CompatEngine)
     assert isinstance(create_engine(sci()), ScientificEngine)
+
+
+# ------------------------------------------------------------------ equal peak power
+def _multitone(n, fs=44100, seed=3):
+    rng = np.random.default_rng(seed)
+    t = np.arange(n) / fs
+    f = np.arange(600, 2700, 50.0)                      # OFDM-like: 42 tones, random phases
+    x = np.sum(np.sin(2 * np.pi * f[:, None] * t + rng.uniform(0, 2 * np.pi, (len(f), 1))), axis=0)
+    return 0.3 * x / np.max(np.abs(x))
+
+
+@pytest.mark.parametrize("signal", ["sine", "multitone"])
+def test_snr_peak_reference(signal):
+    from ionos.dsp.scientific import ScientificEngine
+    n = 44100 * 8
+    x = 0.3 * np.sin(2 * np.pi * 1500 * np.arange(n) / 44100) if signal == "sine" else _multitone(n)
+    cfg = ChannelConfig(profile="scientific", channel="WGN", snr_db=10.0, snr_reference="peak", calibration_s=1.0)
+    eng = ScientificEngine(cfg)
+    eng.process(x[:44100 * 2])              # calibration
+    eng.reset_meter()
+    eng.process(x[44100 * 2:])
+    peak_snr = eng.measured_snr_db()
+    rms_snr = eng.measured_snr_db("rms")
+    crest_db = 20 * np.log10(np.max(np.abs(x[2000:])) / np.sqrt(np.mean(x[2000:] ** 2)))
+    assert abs(peak_snr - 10.0) < 0.5
+    # rms SNR is lower than the peak SNR by (crest factor - 3.01 dB), the crest of a sine
+    assert abs(rms_snr - (10.0 - (crest_db - 3.0103))) < 0.6
+    if signal == "multitone":
+        assert crest_db > 8 and rms_snr < 6
+
+
+def test_snr_peak_fixed_level_and_validation():
+    from ionos.dsp.scientific import ScientificEngine
+    x = 0.5 * np.sin(2 * np.pi * 1000 * np.arange(44100 * 3) / 44100)
+    cfg = ChannelConfig(profile="scientific", channel="WGN", snr_db=6.0, snr_reference="peak",
+                        signal_peak_dbfs=20 * np.log10(0.5))
+    eng = ScientificEngine(cfg)
+    eng.process(x)
+    assert eng.status().calibrated and abs(eng.measured_snr_db() - 6.0) < 0.4
+    with pytest.raises(ConfigError):
+        ChannelConfig(snr_reference="peak").validate()            # compatibility: rms only
+    with pytest.raises(ConfigError):
+        ChannelConfig(profile="scientific", signal_peak_dbfs=-6.0).validate()  # needs snr_reference=peak
+    with pytest.raises(ConfigError):
+        ChannelConfig(profile="scientific", snr_reference="peak", signal_rms_dbfs=-12.0).validate()

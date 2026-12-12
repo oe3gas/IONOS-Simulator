@@ -94,10 +94,17 @@ def signal_flow(cfg: ChannelConfig, device_rate: Optional[int] = None, inputs: s
         sn_tip = ("Output = Gs x signal + Gn x noise with the original gain formula. "
                   "The real SNR depends on the input level (nominal at -12.7 dBFS RMS for 3 kHz).")
     else:
-        ref = (f"P_ref {cfg.signal_rms_dbfs:g} dBFS" if cfg.signal_rms_dbfs is not None
-               else f"P_ref auto ({cfg.calibration_s:g} s, then frozen)")
-        sn_vals = [f"SNR {cfg.snr_db:g} dB", "P_n = P_ref 10^(-SNR/10)", ref]
-        sn_tip = "Noise power is set from the calibrated long-term signal power P_ref, so the SNR is absolute."
+        if cfg.snr_reference == "peak":
+            ref = (f"peak {cfg.signal_peak_dbfs:g} dBFS" if cfg.signal_peak_dbfs is not None
+                   else f"peak auto ({cfg.calibration_s:g} s, then frozen)")
+            sn_vals = [f"SNR {cfg.snr_db:g} dB (equal peak power)", "P_ref = A_peak^2 / 2", ref]
+            sn_tip = ("Equal peak power: the noise is set from the power of a sine with the signal's peak "
+                      "amplitude, so modems with a high crest factor get no advantage.")
+        else:
+            ref = (f"P_ref {cfg.signal_rms_dbfs:g} dBFS" if cfg.signal_rms_dbfs is not None
+                   else f"P_ref auto ({cfg.calibration_s:g} s, then frozen)")
+            sn_vals = [f"SNR {cfg.snr_db:g} dB", "P_n = P_ref 10^(-SNR/10)", ref]
+            sn_tip = "Noise power is set from the calibrated long-term signal power P_ref, so the SNR is absolute."
     sn_vals.append(f"= {snr_ref_3khz(cfg.snr_db, bw):.1f} dB in 3 kHz")
     add("Sum + SNR", sn_vals, tip=sn_tip)
 

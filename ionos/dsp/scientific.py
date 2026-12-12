@@ -13,7 +13,9 @@ Physically normalized Watterson model (ITU-R F.520 / F.1487):
 * d_k: fractional delay (3rd-order Lagrange, +1 sample extra latency).
 * SNR: P_noise = P_ref * 10^(-SNR/10). P_ref is the long-term power of the
   band-limited input (equal to the expected power after the channel because
-  sum(p_k) = 1). Either given (signal_rms_dbfs) or measured once over
+  sum(p_k) = 1), or with snr_reference="peak" ("equal peak power") the power
+  of a sine with the signal's peak amplitude, A_peak^2/2 (signal_peak_dbfs).
+  Either given (signal_rms_dbfs / signal_peak_dbfs) or measured once over
   calibration_s seconds of signal and then frozen.
 * Flat fade acts on the wanted signal only: 10^(-D(t)/20) with
   D(t) = depth * (1 - cos(2 pi f t)) / 2.
@@ -185,10 +187,11 @@ class ScientificEngine:
         self._lp_noise = None
         self._hilbert = _StatefulFir(hilbert_fir())
         self._i_delay = np.zeros((HILBERT_TAPS - 1) // 2)
-        self._p_ref = None if cfg.signal_rms_dbfs is None else 10 ** (cfg.signal_rms_dbfs / 10)
+        self._p_ref = self._fixed_ref(cfg)
         self._cal_energy = 0.0
+        self._cal_peak = 0.0
         self._cal_count = 0
-        self._frame_energy, self._frame_fill = 0.0, 0
+        self._frame_energy, self._frame_fill, self._frame_peak = 0.0, 0, 0.0
         self.reset_meter()
         self._apply(cfg, initial=True)
         self.requested_generation += 1
@@ -216,10 +219,11 @@ class ScientificEngine:
                 old_hist = getattr(self, "_zhist", np.zeros(0, np.complex128))
                 self._zhist = np.concatenate([np.zeros(max(0, hist - len(old_hist)), np.complex128),
                                               old_hist])[-hist:] if len(old_hist) else np.zeros(hist, np.complex128)
-        if not initial and old.signal_rms_dbfs != cfg.signal_rms_dbfs:
-            self._p_ref = None if cfg.signal_rms_dbfs is None else 10 ** (cfg.signal_rms_dbfs / 10)
-            self._cal_energy, self._cal_count = 0.0, 0
-            self._frame_energy, self._frame_fill = 0.0, 0
+        if not initial and (old.signal_rms_dbfs, old.signal_peak_dbfs, old.snr_reference) != (
+                cfg.signal_rms_dbfs, cfg.signal_peak_dbfs, cfg.snr_reference):
+            self._p_ref = self._fixed_ref(cfg)
+            self._cal_energy, self._cal_peak, self._cal_count = 0.0, 0.0, 0
+            self._frame_energy, self._frame_fill, self._frame_peak = 0.0, 0, 0.0
         self._cfg = cfg
 
     def apply_config(self, config: ChannelConfig, generation: Optional[int] = None) -> int:
@@ -247,8 +251,15 @@ class ScientificEngine:
                                 self._calibrated(), RNG_NAME)
 
     # ------------------------------------------------------------ processing
+    @staticmethod
+    def _fixed_ref(cfg: ChannelConfig) -> Optional[float]:
+        """Reference power from the configuration, or None for automatic calibration."""
+        if cfg.snr_reference == "peak":
+            return None if cfg.signal_peak_dbfs is None else 10 ** (cfg.signal_peak_dbfs / 10) / 2
+        return None if cfg.signal_rms_dbfs is None else 10 ** (cfg.signal_rms_dbfs / 10)
+
     def _calibrated(self) -> bool:
-        return self._cfg.signal_rms_dbfs is not None or self._cal_count >= self._cfg.calibration_s * FS
+        return self._fixed_ref(self._cfg) is not None or self._cal_count >= self._cfg.calibration_s * FS
 
     CAL_FRAME = 256
 
@@ -279,14 +290,17 @@ class ScientificEngine:
             scale[pos:pos + take] = current()
             seg = x_lp[pos:pos + take]
             self._frame_energy += float(np.sum(seg ** 2))
+            self._frame_peak = max(self._frame_peak, float(np.max(np.abs(seg))) if take else 0.0)
             self._frame_fill += take
             pos += take
             if self._frame_fill == self.CAL_FRAME:
                 if self._frame_energy / self.CAL_FRAME > 1e-7 and not self._calibrated():
                     self._cal_energy += self._frame_energy
                     self._cal_count += self.CAL_FRAME
-                    self._p_ref = self._cal_energy / self._cal_count
-                self._frame_energy, self._frame_fill = 0.0, 0
+                    self._cal_peak = max(self._cal_peak, self._frame_peak)
+                    self._p_ref = (self._cal_peak ** 2 / 2 if cfg.snr_reference == "peak"
+                                   else self._cal_energy / self._cal_count)
+                self._frame_energy, self._frame_fill, self._frame_peak = 0.0, 0, 0.0
         return scale
 
     def _fractional_delay(self, z: np.ndarray) -> np.ndarray:
@@ -368,18 +382,27 @@ class ScientificEngine:
         self._last = {"signal": sig, "noise": noise}
         self.meter["signal_energy"] += float(np.dot(sig, sig))
         self.meter["noise_energy"] += float(np.dot(noise, noise))
+        self.meter["input_peak"] = max(self.meter["input_peak"], float(np.max(np.abs(x_lp))))
+        self.meter["samples"] += n
         return np.stack([out * GAIN_LEVELS[cfg.ch1_out_level], out * GAIN_LEVELS[cfg.ch2_out_level]], axis=1)
 
     def reset_meter(self) -> None:
         """Clears the signal/noise energy meter (e.g. after a warm-up section)."""
-        self.meter = {"signal_energy": 0.0, "noise_energy": 0.0}
+        self.meter = {"signal_energy": 0.0, "noise_energy": 0.0, "input_peak": 0.0, "samples": 0}
 
-    def measured_snr_db(self):
-        """SNR from the metered signal (after flat fade) and noise components, or None."""
-        s, n = self.meter["signal_energy"], self.meter["noise_energy"]
-        if s <= 0 or n <= 0:
+    def measured_snr_db(self, reference: Optional[str] = None):
+        """Measured SNR for the configured reference (or the one given), or None.
+
+        rms:  metered signal energy (after flat fade) over noise energy.
+        peak: power of a sine with the metered input peak, A^2/2, over the mean noise power."""
+        ref = reference or self._cfg.snr_reference
+        s, n, k = self.meter["signal_energy"], self.meter["noise_energy"], self.meter["samples"]
+        if n <= 0 or k <= 0:
             return None
-        return 10 * math.log10(s / n)
+        if ref == "peak":
+            a = self.meter["input_peak"]
+            return None if a <= 0 else 10 * math.log10((a * a / 2) / (n / k))
+        return None if s <= 0 else 10 * math.log10(s / n)
 
     def last_components(self):
         """Signal and noise components of the last process() call (for measurements)."""

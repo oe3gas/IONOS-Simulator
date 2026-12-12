@@ -146,6 +146,7 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
                        "summary": rate_summary(info.sample_rate, ENGINE_RATE, rate_out)},
         "standard": f1487_match(config.channel, config.paths, config.profile),
         "snr": {"target_db": config.snr_db, "measured_db": engine.measured_snr_db(),
+                "reference": config.snr_reference,
                 "reference_bandwidth_hz": REFERENCE_BW_HZ,
                 "target_db_3khz": snr_ref_3khz(config.snr_db, config.bandwidth_hz),
                 "measured_db_3khz": snr_ref_3khz(engine.measured_snr_db(), config.bandwidth_hz),
@@ -158,6 +159,8 @@ def render(config: ChannelConfig, input_path, output_path, *, input_map: Optiona
     }
     if config.profile == "scientific":
         report["snr"]["reference_dbfs"] = status.p_ref_dbfs
+        report["snr"]["measured_db_rms"] = engine.measured_snr_db("rms")
+        report["snr"]["measured_db_peak"] = engine.measured_snr_db("peak")
         report["snr"]["calibrated"] = status.calibrated
         report["software"]["rng"] = status.rng
     else:
@@ -208,7 +211,8 @@ def sweep(base: ChannelConfig, input_path, outdir, *, snrs: Iterable, channels: 
         if not keep_audio:
             wav.unlink()
         row = {"name": name, "profile": cfg.profile, "channel": cfg.channel, "paths": cfg.paths,
-               "bandwidth_hz": cfg.bandwidth_hz, "snr_target_db": cfg.snr_db, "seed": cfg.seed,
+               "bandwidth_hz": cfg.bandwidth_hz, "snr_target_db": cfg.snr_db,
+               "snr_reference": cfg.snr_reference, "seed": cfg.seed,
                "snr_measured_db": rep["snr"]["measured_db"],
                "snr_measured_db_3khz": rep["snr"]["measured_db_3khz"],
                "itu_r_f1487": rep["standard"]["itu_r_f1487"] or "",
