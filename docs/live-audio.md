@@ -37,7 +37,7 @@ same data as JSON lines for logging.
 | Command | Effect |
 |---|---|
 | `mute` / `unmute` | silence the output / enable it |
-| `tone 1000` / `tone off` | replace the input by a test tone at −12.7 dBFS RMS (the Compatibility SNR calibration point) |
+| `tone 1000` / `tone off` | replace the input by a test tone at −12.7 dBFS RMS (the Compatibility SNR calibration point) on the left input (CH1); the right input is silenced |
 | `set snr_db=6` | change a configuration field on all routes |
 | `set channel=MPD route 1` | change a field on one route |
 | `status` | print one status line |

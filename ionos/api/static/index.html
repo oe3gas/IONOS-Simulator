@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IONOS-Sim</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="name">IONOS-Sim</span><span class="lbl mono" id="version">HF channel simulator</span></div>
+  <div class="spacer"></div>
+  <div class="status-row">
+    <span id="status-pill" class="pill">■ <span data-i18n="stopped">Stopped</span></span>
+    <span class="pill accent"><span data-i18n="profile">Profile</span>: <span id="profile-name">Compatibility</span></span>
+    <span class="lbl"><span data-i18n="seed">Seed</span> <span class="mono val" id="seed-val">42</span></span>
+    <span class="lbl tip" tabindex="0" data-tip-i18n="tip_gen" data-tip="Configuration generation: requested by the GUI / applied by the DSP. Equal values mean the DSP runs exactly what you see.">Gen <span class="mono val" id="gen-val">– / –</span></span>
+    <span class="lbl lang"><button type="button" class="link" data-lang="en">EN</button> | <button type="button" class="link" data-lang="de">DE</button></span>
+    <button type="button" id="run-btn" class="run">Start</button>
+  </div>
+  <div id="blocked-note" class="warn-text" hidden data-i18n="blocked">Start blocked: approve resampling or set the device to 44100 Hz</div>
+</header>
+
+<ol class="steps" aria-label="Steps">
+  <li><span class="mono step" id="st1">1</span> <span data-i18n="step1">Choose audio source &amp; destination</span></li>
+  <li><span class="mono step" id="st2">2</span> <span data-i18n="step2">Choose channel profile</span></li>
+  <li><span class="mono step" id="st3">3</span> <span data-i18n="step3">Set SNR</span></li>
+  <li><span class="mono step" id="st4">4</span> <span data-i18n="step4">Start</span></li>
+</ol>
+
+<div id="error-box" class="error-box" role="alert" hidden></div>
+
+<main>
+<div class="grid3">
+
+<section class="card" aria-labelledby="io-h">
+  <h2 id="io-h" class="h" data-i18n="audio_io">Audio input / output</h2>
+  <p id="devices-note" class="small muted" hidden></p>
+  <label class="field"><span class="lbl" data-i18n="input_device">Input device</span><select id="in-dev"></select></label>
+  <label class="field"><span class="lbl" data-i18n="output_device">Output device</span><select id="out-dev"></select></label>
+  <div class="row">
+    <label class="inline"><span class="lbl ab tip" tabindex="0" data-tip-i18n="tip_rate" data-tip="Sample rate of the device or virtual cable. The DSP core always runs at 44100 Hz. Any other rate needs a resampler, which adds latency and is never enabled silently." data-i18n="device_rate">Device rate</span>
+      <select id="rate" class="mono auto"></select></label>
+    <span id="rate-text" class="small"></span>
+  </div>
+  <div id="rs-box" class="rs-box" role="alert" hidden>
+    <span class="warn-text strong"><span data-i18n="rate_mismatch">Sample-rate mismatch</span>: <span id="rs-summary"></span></span>
+    <span data-i18n="rate_help">The core runs at 44100 Hz. Set the device (or virtual cable) to 44100 Hz in the OS sound settings, or allow resampling explicitly.</span>
+    <label class="check"><input type="checkbox" id="allow-rs"> <span data-i18n="allow_rs">Allow resampling for this session (shown in status and results)</span></label>
+  </div>
+  <label class="field"><span class="lbl ab tip" tabindex="0" data-tip-i18n="tip_routing" data-tip="LR: left and right are mixed like the original half-duplex hardware, the channel signal goes to both outputs. L or R: one input only. Duplex: two independent channels, left -> output 1 and right -> output 2." data-i18n="routing">Routing</span>
+    <select id="routing">
+      <option value="LR">L + R mixed -> both outputs (original half-duplex)</option>
+      <option value="L">Left input -> both outputs</option>
+      <option value="R">Right input -> both outputs</option>
+      <option value="duplex">Duplex: L -> out 1, R -> out 2 (two channels)</option>
+    </select></label>
+  <div class="meter">
+    <div class="meter-head"><span class="lbl" data-i18n="in_level">Input level (RMS / peak)</span><span class="mono small" id="in-level">—</span></div>
+    <div class="bar"><div id="in-bar"></div></div>
+    <div class="meter-foot"><span data-i18n="in_target">Target ≈ −12.7 dBFS RMS for nominal SNR (Compatibility)</span><span id="in-hint"></span></div>
+  </div>
+  <div class="meter">
+    <div class="meter-head"><span class="lbl" data-i18n="out_level">Output level (RMS / peak)</span><span class="mono small" id="out-level">—</span></div>
+    <div class="bar"><div id="out-bar"></div></div>
+  </div>
+  <div class="two">
+    <label class="field"><span class="lbl ab tip" tabindex="0" data-tip="Input mixer gain in the firmware: 100 × level. Default 1 (level 0.01)." data-i18n="in_gain">Input gain</span><select id="in-gain" class="mono"></select></label>
+    <label class="field"><span class="lbl" data-i18n="out_gain">Output gain</span><select id="out-gain" class="mono"></select></label>
+  </div>
+  <div class="btns">
+    <button type="button" class="btn" id="tone-btn"><span data-i18n="tone">Test tone</span> 1500 Hz</button>
+    <button type="button" class="btn" id="mute-btn">Output muted – unmute</button>
+  </div>
+  <p class="small muted" data-i18n="mute_note">Output starts muted. Unmute only when the routing is free of feedback loops.</p>
+</section>
+
+<section class="card" aria-labelledby="ch-h">
+  <div class="row between"><h2 id="ch-h" class="h" data-i18n="channel">Channel</h2>
+    <div class="seg" id="route-tabs" role="tablist" hidden></div></div>
+  <div class="field"><span class="lbl" data-i18n="dsp_profile">DSP profile</span>
+    <div class="seg" role="group" aria-label="DSP profile" id="profiles"></div>
+    <span class="small muted" id="profile-help"></span></div>
+  <div class="field"><span class="lbl" data-i18n="channel_model">Channel model</span><div id="channels" class="chlist"></div></div>
+  <div class="field">
+    <div class="row between">
+      <label for="snr-range" class="lbl"><span class="ab tip" tabindex="0" data-tip-i18n="tip_snr" data-tip="Signal-to-Noise Ratio: long-term signal power over noise power in the channel bandwidth (3 or 6 kHz). This is the target; the measured value is under Measurements.">SNR</span> <span data-i18n="snr_target">(target, in channel bandwidth)</span></label>
+      <span class="inline"><input type="number" id="snr-num" min="-40" max="40" step="1" class="mono num" aria-label="SNR in dB"><span class="lbl">dB</span></span>
+    </div>
+    <input type="range" id="snr-range" min="-40" max="40" step="1">
+    <div class="ticks mono"><span>−40</span><span>0</span><span>+40</span></div>
+    <span class="small muted" id="snr-note"></span>
+  </div>
+  <div class="two">
+    <div class="field"><span class="lbl" data-i18n="bandwidth">Bandwidth</span><div class="seg" id="bws"></div></div>
+    <div class="field"><span class="lbl" data-i18n="paths">Paths</span><div class="seg" id="pathopts"></div></div>
+  </div>
+  <span class="small muted" id="paths-note" hidden data-i18n="paths_wgn">Paths not used: WGN is a single direct path without fading.</span>
+  <span class="small" id="std-note"></span>
+</section>
+
+<section class="card" aria-labelledby="ms-h">
+  <h2 id="ms-h" class="h" data-i18n="measurements">Measurements</h2>
+  <div class="metrics" id="metrics"></div>
+  <p class="small muted" data-i18n="hover_note">Hover an underlined term for its meaning. Measured values are shown only while audio is running.</p>
+</section>
+</div>
+
+<section class="card" aria-labelledby="sf-h">
+  <div class="row wrap"><h2 id="sf-h" class="h" data-i18n="signal_flow">Signal flow</h2>
+    <span class="lbl" id="flow-sub"></span><div class="spacer"></div>
+    <span class="small muted legend"><span class="sw act"></span> <span data-i18n="active">active</span> <span class="sw byp"></span> <span data-i18n="bypassed">bypassed / off</span></span></div>
+  <div class="flow-wrap"><div class="flow" id="flow"></div></div>
+  <div class="flow-foot"><div class="blk noise" id="noise-blk"></div><span class="small muted" id="flow-note"></span></div>
+</section>
+
+<section class="card" aria-labelledby="sp-h">
+  <div class="row wrap"><h2 id="sp-h" class="h" data-i18n="displays">Displays</h2>
+    <div class="seg" role="tablist" id="views"></div><div class="spacer"></div>
+    <span class="lbl" id="view-sub">FFT 1024 · Hann · 43.07 Hz/bin · 44.1 kHz core</span></div>
+  <div class="plot"><canvas id="plot" width="1200" height="260" role="img" aria-label="Live display"></canvas>
+    <div class="plot-note" id="plot-note"></div></div>
+  <div class="row wrap small muted" id="plot-legend"></div>
+</section>
+
+<section class="card" aria-labelledby="adv-h">
+  <button type="button" id="adv-toggle" class="adv-btn" aria-expanded="false"><span class="mono accent-text" id="adv-arrow">▸</span>
+    <h2 id="adv-h" class="h light" data-i18n="advanced">Advanced settings</h2><span class="lbl">Flat fade · Offset/FM · Seed · Calibration · Block size</span></button>
+  <div id="adv" class="adv" hidden>
+    <fieldset><legend class="lbl" data-i18n="flat_fade">Flat fade</legend>
+      <label class="field"><span class="lbl">Depth (0 – 40 dB)</span><input type="number" id="fade-depth" min="0" max="40" class="mono"></label>
+      <label class="field"><span class="lbl">Rate (Hz)</span><select id="fade-rate" class="mono"></select><input type="number" id="fade-rate-num" min="0" max="20" step="0.01" class="mono" hidden></label>
+    </fieldset>
+    <fieldset id="offset-fs"><legend class="lbl" data-i18n="offset_fm">Frequency offset / FM</legend>
+      <label class="field"><span class="lbl">Offset (−200 … +200 Hz)</span><input type="number" id="offset" min="-200" max="200" class="mono"></label>
+      <div class="two">
+        <label class="field"><span class="lbl">FM deviation (Hz)</span><select id="fm-dev" class="mono"></select><input type="number" id="fm-dev-num" min="0" max="200" step="0.1" class="mono" hidden></label>
+        <label class="field"><span class="lbl">FM rate (Hz)</span><select id="fm-rate" class="mono"></select><input type="number" id="fm-rate-num" min="0" max="20" step="0.01" class="mono" hidden></label>
+      </div>
+      <span class="small" id="offset-note"></span>
+    </fieldset>
+    <fieldset><legend class="lbl" data-i18n="repro">Reproducibility</legend>
+      <label class="field"><span class="lbl" data-i18n="master_seed">Master seed</span><input type="number" id="seed" min="0" class="mono"></label>
+      <span class="small muted">Path and noise seeds are derived from the master seed. RNG: Teensy random() + Park–Miller (Compatibility) / PCG64 (Scientific).</span>
+      <label class="check"><input type="checkbox" id="noise-en"> <span data-i18n="noise_on">Noise enabled</span></label>
+      <button type="button" class="btn" id="reset-btn" data-i18n="reset">Restart engines (same seed)</button>
+    </fieldset>
+    <fieldset><legend class="lbl" data-i18n="engine_cal">Engine &amp; calibration</legend>
+      <div class="two">
+        <label class="field"><span class="lbl">Core rate</span><select class="mono" disabled><option>44100 Hz (fixed)</option></select></label>
+        <label class="field"><span class="lbl" data-i18n="block_size">Block size</span><select id="block" class="mono"></select></label>
+      </div>
+      <label class="field" id="cal-field"><span class="lbl ab tip" tabindex="0" data-tip="Scientific profile: long-term RMS of your signal in dBFS. Empty = measured automatically during the calibration time, then frozen.">Signal RMS (dBFS, Scientific)</span>
+        <input type="number" id="sig-rms" min="-100" max="0" step="0.1" class="mono" placeholder="auto"></label>
+      <span class="small muted" id="cal-note"></span>
+    </fieldset>
+  </div>
+</section>
+
+<p class="small muted" id="footer-note">Status: software-validated, hardware equivalence not demonstrated. API docs: <a href="/api/docs">/api/docs</a></p>
+</main>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

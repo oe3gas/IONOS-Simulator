@@ -79,6 +79,7 @@ class Telemetry:
     latency_ms: float
     dsp_load: float                   # DSP time / audio time of the last blocks
     routes: List[dict]
+    latency_breakdown_ms: dict = field(default_factory=dict)
     engine_rate: int = ENGINE_RATE
     resampling: List[dict] = field(default_factory=list)   # every active rate conversion
 
@@ -92,6 +93,7 @@ def _dbfs(power: float) -> Optional[float]:
 
 class _RouteRuntime:
     PRIME = 128
+    TAP = 1024
 
     def __init__(self, route: Route, device_rate: int):
         self.route = route
@@ -102,6 +104,10 @@ class _RouteRuntime:
         # the +-1 frame jitter of the resampled block lengths never starves the output.
         self.pending = np.zeros(self.PRIME)
         self.underruns = 0
+        # last TAP samples at 44.1 kHz before and after the engine (CH1 IN mix, CH1 OUT),
+        # for the spectrum display; read by the telemetry thread, written by the worker
+        self.tap_in = np.zeros(self.TAP)
+        self.tap_out = np.zeros(self.TAP)
 
     def process(self, block: np.ndarray, n_out: int) -> np.ndarray:
         r = self.route
@@ -114,7 +120,11 @@ class _RouteRuntime:
         x0 = self.res_in[0].process(src[0])
         x1 = self.res_in[1].process(src[1]) if src[1] is not None else np.zeros_like(x0)
         n = min(len(x0), len(x1))
-        y = self.engine.process(np.stack([x0[:n], x1[:n]], axis=1))[:, 0]
+        xin = np.stack([x0[:n], x1[:n]], axis=1)
+        y = self.engine.process(xin)[:, 0]
+        if n:
+            self.tap_in = np.concatenate([self.tap_in, xin[:, 0] + xin[:, 1]])[-self.TAP:]
+            self.tap_out = np.concatenate([self.tap_out, y])[-self.TAP:]
         self.pending = np.concatenate([self.pending, self.res_out.process(y)])
         out = self.pending[:n_out]
         self.pending = self.pending[len(out):]
@@ -193,7 +203,8 @@ class LivePipeline:
         t0 = time.perf_counter()
         block = self.in_ring.read(self.block_size).astype(np.float64)
         if self.test_tone_hz:
-            block[:, :] = self._tone(self.block_size)[:, None]
+            block[:, 0] = self._tone(self.block_size)   # tone on the left input only (CH1)
+            block[:, 1:] = 0.0
         out = np.zeros((self.block_size, self.out_channels))
         for rt in self._rt:
             y = rt.process(block, self.block_size)
@@ -254,13 +265,30 @@ class LivePipeline:
         rt.engine.reset_meter()   # measured SNR then refers to the new setting
         return gen
 
+    def latency_breakdown(self) -> dict:
+        """Latency inside the simulator in ms, by stage (worst route). Device drivers and
+        virtual cables add their own latency, which the simulator cannot see."""
+        rt = max(self._rt, key=lambda r: float(r.engine.latency_samples))
+        fs = self.device_rate
+        parts = {
+            "input_buffer": (self.in_ring.available + self.block_size) / fs,
+            "resampler_in": 0.0 if rt.res_in[0].identity else rt.res_in[0].L / fs,
+            "engine": float(rt.engine.latency_samples) / ENGINE_RATE,
+            "resampler_out": 0.0 if rt.res_out.identity else rt.res_out.L / ENGINE_RATE,
+            "route_buffer": len(rt.pending) / fs,
+            "output_buffer": self.out_ring.available / fs,
+        }
+        out = {k: round(v * 1000, 2) for k, v in parts.items()}
+        out["total"] = round(sum(parts.values()) * 1000, 2)
+        return out
+
+    def taps(self, route_index: int = 0):
+        rt = self._rt[route_index]
+        return rt.tap_in.copy(), rt.tap_out.copy()
+
     def telemetry(self) -> Telemetry:
-        in_lat = self.in_ring.available + self.block_size
-        out_lat = self.out_ring.available
-        eng = max(float(rt.engine.latency_samples) / ENGINE_RATE
-                  + (len(rt.pending) + (0 if rt.res_in[0].identity else rt.res_in[0].L)) / self.device_rate
-                  + (0 if rt.res_out.identity else rt.res_out.L / ENGINE_RATE) for rt in self._rt)
-        latency_ms = ((in_lat + out_lat) / self.device_rate + eng) * 1000
+        breakdown = self.latency_breakdown()
+        latency_ms = breakdown["total"]
         routes = []
         for rt in self._rt:
             st = rt.engine.status()
@@ -277,5 +305,5 @@ class LivePipeline:
                          [_dbfs(p) for p in self._out_pow], float(self._out_peak), self.clipped,
                          self.in_ring.overflow_frames, self.out_ring.underflow_frames,
                          self.drift_dropped, self.drift_inserted, self.callback_xruns,
-                         float(latency_ms), float(self._load), routes, ENGINE_RATE,
+                         float(latency_ms), float(self._load), routes, breakdown, ENGINE_RATE,
                          self.resampling)
