@@ -1,0 +1,127 @@
+"""Command line interface: `ionos render`, `ionos sweep`, `ionos version`."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from . import __version__
+from .control.models import ChannelConfig, ConfigError
+from .offline.runner import INPUT_MAPS, RenderError, parse_range, render, sweep
+from .offline.wav import FORMATS, WavError
+
+
+def _value(text: str):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def load_config(args, single: bool = True) -> ChannelConfig:
+    data = {}
+    if args.config:
+        data = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    for item in args.set or []:
+        if "=" not in item:
+            raise ConfigError(f"--set expects key=value, got {item!r}")
+        key, val = item.split("=", 1)
+        data[key.strip()] = _value(val)
+    flags = [("profile", "profile")]
+    if single:
+        flags += [("channel", "channel"), ("snr", "snr_db"), ("paths", "paths"),
+                  ("bandwidth", "bandwidth_hz"), ("seed", "seed")]
+    for flag, key in flags:
+        v = getattr(args, flag, None)
+        if v is not None:
+            data[key] = v
+    if isinstance(data.get("custom_paths"), list):
+        data["custom_paths"] = tuple(data["custom_paths"])
+    if isinstance(data.get("snr_db"), float) and data["snr_db"].is_integer() \
+            and data.get("profile", "compatibility") == "compatibility":
+        data["snr_db"] = int(data["snr_db"])
+    return ChannelConfig.from_dict(data)
+
+
+def _common(p: argparse.ArgumentParser, single: bool = True):
+    p.add_argument("--config", help="JSON file with channel configuration fields")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="override one configuration field (repeatable), e.g. --set fade_depth_db=10")
+    p.add_argument("--profile", choices=("compatibility", "scientific"))
+    if single:
+        p.add_argument("--channel", choices=("WGN", "MPG", "MPM", "MPP", "MPD", "CUSTOM"))
+        p.add_argument("--snr", type=_value, help="target SNR in dB")
+        p.add_argument("--paths", type=int, choices=(2, 4))
+        p.add_argument("--bandwidth", type=int, choices=(3000, 6000))
+        p.add_argument("--seed", type=int)
+    p.add_argument("--input", required=True, help="input WAV file")
+    p.add_argument("--input-map", choices=INPUT_MAPS,
+                   help="required for multi-channel files: stereo (L->CH1, R->CH2), left or right")
+    p.add_argument("--out-channels", type=int, choices=(1, 2), default=1,
+                   help="1: CH1 OUT only (default), 2: CH1 and CH2 OUT")
+    p.add_argument("--format", choices=FORMATS, default="float32", help="output format (default float32)")
+    p.add_argument("--output-rate", type=int, help="output sample rate (default: input rate)")
+    p.add_argument("--tail", type=float, default=0.05, help="seconds of silence appended to flush the channel")
+    p.add_argument("--compensate-latency", action="store_true",
+                   help="remove the simulator latency so input and output line up")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="ionos", description="IONOS HF channel simulator (software)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("render", help="process one WAV file")
+    _common(r)
+    r.add_argument("--output", required=True, help="output WAV file")
+    r.add_argument("--report", help="JSON report (default: output name with .json)")
+    s = sub.add_parser("sweep", help="process one WAV file for a grid of parameters")
+    _common(s, single=False)
+    s.add_argument("--outdir", required=True)
+    s.add_argument("--snr", default="-10:30:2", help="list '0,5,10' or range 'start:stop:step'")
+    s.add_argument("--channels", default="WGN,MPG,MPM,MPP,MPD")
+    s.add_argument("--paths", default="2", help="e.g. 2,4")
+    s.add_argument("--bandwidths", default="3000")
+    s.add_argument("--seeds", default="1,2,3")
+    s.add_argument("--no-audio", action="store_true", help="keep only the reports, delete the WAVs")
+    s.add_argument("--max-runtime", type=float, help="stop the sweep after this many seconds")
+    sub.add_parser("version", help="print the software version")
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd == "version":
+        print(f"ionos-sim {__version__}")
+        return 0
+    try:
+        kw = dict(input_map=args.input_map, out_channels=args.out_channels, fmt=args.format,
+                  tail_s=args.tail, compensate_latency=args.compensate_latency,
+                  output_rate=args.output_rate)
+        if args.cmd == "render":
+            cfg = load_config(args)
+            report = args.report or str(Path(args.output).with_suffix(".json"))
+            rep = render(cfg, args.input, args.output, report_path=report, **kw)
+            snr = rep["snr"]["measured_db"]
+            print(f"{args.output}: {cfg.profile} {cfg.channel}, target SNR {cfg.snr_db} dB, measured "
+                  f"{'n/a' if snr is None else format(snr, '.2f')} dB, latency "
+                  f"{rep['engine']['latency_ms']:.1f} ms, clipped {rep['output']['clipped_samples']}, "
+                  f"report {report}")
+            return 0
+        base = load_config(args, single=False)
+        rows = sweep(base, args.input, args.outdir,
+                     snrs=parse_range(args.snr),
+                     channels=[c.strip() for c in args.channels.split(",")],
+                     paths=[int(v) for v in args.paths.split(",")],
+                     bandwidths=[int(v) for v in args.bandwidths.split(",")],
+                     seeds=[int(v) for v in args.seeds.split(",")],
+                     keep_audio=not args.no_audio, max_runtime_s=args.max_runtime, **kw)
+        print(f"{len(rows)} runs, summary in {Path(args.outdir) / 'summary.csv'}")
+        return 0
+    except (ConfigError, RenderError, WavError, FileNotFoundError, json.JSONDecodeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

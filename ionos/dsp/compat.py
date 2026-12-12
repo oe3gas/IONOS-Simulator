@@ -101,7 +101,7 @@ class EngineStatus:
     applied_generation: int
     samples_processed: int
     doppler_updates: int
-    latency_samples: int
+    latency_samples: float
     clip_count: int
 
 
@@ -160,6 +160,7 @@ class CompatEngine:
         self.doppler_updates = 0
         self.clip_count = 0
         self.probes = {k: [] for k in PROBES}
+        self.reset_meter()
         doppler_seed, noise_seed = self._derive_seeds(cfg.seed)
         self.rng = T.TeensyRandom(doppler_seed)
         self.whiteOut = T.NoiseWhite(noise_seed)
@@ -273,7 +274,14 @@ class CompatEngine:
 
     def status(self) -> EngineStatus:
         return EngineStatus(self.requested_generation, self.applied_generation, self._t_samples,
-                            self.doppler_updates, T.BLOCK, self.clip_count)
+                            self.doppler_updates, self.latency_samples, self.clip_count)
+
+    @property
+    def latency_samples(self) -> float:
+        """Input-to-output latency of the direct path: 3 blocks of graph latency
+        (filLPIn, delayI, i2s output), 1 block of input buffering, LP group delay
+        59.5 and I delay 59 samples (measured peak of an impulse: 630)."""
+        return 4 * T.BLOCK + 59.5 + 59
 
     # ---------------------------------------------------- Doppler (Fading)
     def _now_us(self) -> int:
@@ -435,6 +443,13 @@ class CompatEngine:
         return out_block
 
     def _emit(self, name: str, block, out: int = 0):
+        if name in ("mixIQ1234", "filLPWhite") and block is not None:
+            # meter: signal and noise components with the mixChannels gains of this cycle
+            m = self.mix["mixChannels"].multiplier
+            g = (m[1] if name == "mixIQ1234" else m[0]) / 65536.0
+            key = "signal_energy" if name == "mixIQ1234" else "noise_energy"
+            v = block.astype(np.float64) / 32768.0 * g
+            self.meter[key] += float(np.dot(v, v))
         if self.record_probes:
             for pname, (src, so) in PROBES.items():
                 if src == name and so == out:
@@ -461,6 +476,18 @@ class CompatEngine:
         n = len(x)
         self._out_fifo = buf[n:]
         return buf[:n]
+
+    def reset_meter(self) -> None:
+        """Clears the signal/noise energy meter (e.g. after a warm-up section)."""
+        self.meter = {"signal_energy": 0.0, "noise_energy": 0.0}
+
+    def measured_snr_db(self):
+        """SNR from the metered signal and noise components at the mixChannels inputs
+        (both band-limited by the LP), or None if there was no signal or no noise."""
+        s, n = self.meter["signal_energy"], self.meter["noise_energy"]
+        if s <= 0 or n <= 0:
+            return None
+        return 10 * np.log10(s / n)
 
     def probe(self, name: str) -> np.ndarray:
         """Recorded probes (only with record_probes=True) as float."""
