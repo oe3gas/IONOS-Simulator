@@ -16,6 +16,7 @@ const S = {
 
 /* ------------------------------------------------------------------ i18n */
 const DE = {
+  nav_live: 'Live-Kanal', nav_lab: 'Testlabor',
   stopped: 'Gestoppt', running: 'Läuft', error: 'Fehler', profile: 'Profil', seed: 'Seed',
   blocked: 'Start gesperrt: Resampling freigeben oder Gerät auf 44100 Hz stellen',
   step1: 'Audioquelle & Ziel wählen', step2: 'Kanalprofil wählen', step3: 'SNR einstellen', step4: 'Start',

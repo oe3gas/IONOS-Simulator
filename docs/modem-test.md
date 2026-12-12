@@ -106,6 +106,26 @@ Start with fewer seeds and channels.
     curve, faster than real time. For trying the tool and for the automated tests only; its numbers
     say nothing about ARDOP.
 
+## Test lab page in the web GUI
+
+`ionos serve` has a second page, **Test lab** (`http://127.0.0.1:8765/lab`), that does the same as the
+two commands without a terminal:
+
+* plan form: modem (ARDOP host:port of both stations, callsigns, ARQBW), channel control, channels,
+  paths, SNR reference, SNR values, seeds, payload per SNR and time limits; "Check plan" shows the number
+  of runs and a rough duration; the complete plan is also editable as JSON (several modems);
+* start / stop (stops after the current run; starting again with the same name resumes), progress,
+  remaining time and the run log;
+* results while the test runs: bytes per minute versus SNR per channel as chart and table (B/min,
+  ratios, runs done), and "Create PDF report" for the report below.
+
+Results go to `~/ionos-lab/<name>/` (`ionos serve --lab-dir DIR` to change). The API under
+`/api/v1/lab/` (`plan/default`, `plan/check`, `start`, `stop`, `status`, `runs`, `results`, `report`,
+`report.pdf`) accepts only names of letters, digits, `.`, `_` and `-`, so it cannot write elsewhere.
+With channel control "http" the server that shows the page can also be one of the two channel
+instances (route 0); with "local" the lab opens its own two channels, so do not use the same devices
+on the Live page at the same time.
+
 ## Report: `ionos report`
 
 ```bash

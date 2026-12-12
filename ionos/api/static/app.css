@@ -132,3 +132,18 @@ legend { padding: 0 6px; }
   .top, .steps, main { padding-left: 14px; padding-right: 14px; }
   .metrics, .two { grid-template-columns: 1fr; }
 }
+
+/* test lab page */
+input[type=text], textarea { font: inherit; font-size: 13px; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: 7px; min-height: 36px; padding: 6px 10px; width: 100%; }
+textarea { font-family: var(--mono); font-size: 12px; min-height: 260px; resize: vertical; }
+.navlink { font-size: 13px; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+.navlink.on, .navlink:hover { color: var(--text); background: var(--panel2); }
+.paytbl { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.paytbl label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.paytbl input { width: 100%; }
+.log { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; height: 220px; overflow: auto; white-space: pre-wrap; margin: 0; color: #c3ccd5; }
+.res { width: 100%; border-collapse: collapse; font-size: 12px; }
+.res th, .res td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; font-family: var(--mono); white-space: nowrap; }
+.res th:first-child, .res td:first-child { text-align: left; font-family: inherit; }
+.res thead th { color: var(--muted); font-weight: 600; }
+.res-wrap { overflow-x: auto; }

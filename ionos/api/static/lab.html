@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IONOS-Sim test lab</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/lab.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="name">IONOS-Sim</span><span class="lbl mono" data-i18n="lab_sub">Modem test lab</span></div>
+  <nav class="row"><a class="navlink" href="/" data-i18n="nav_live">Live channel</a><a class="navlink on" href="/lab" data-i18n="nav_lab">Test lab</a></nav>
+  <div class="spacer"></div>
+  <div class="status-row">
+    <span id="lab-pill" class="pill">■ idle</span>
+    <span class="lbl lang"><button type="button" class="link" data-lang="en">EN</button> | <button type="button" class="link" data-lang="de">DE</button></span>
+    <button type="button" id="start-btn" class="run" data-i18n="start">Start test</button>
+  </div>
+</header>
+<div id="error-box" class="error-box" role="alert" hidden></div>
+<main>
+<div class="grid3">
+
+<section class="card" aria-labelledby="pl-h">
+  <h2 id="pl-h" class="h" data-i18n="plan">Test plan</h2>
+  <label class="field"><span class="lbl" data-i18n="name">Name (results folder)</span><input type="text" id="name" value="ardop-test"></label>
+  <fieldset><legend class="lbl" data-i18n="modem">Modem</legend>
+    <div class="two">
+      <label class="field"><span class="lbl">Name</span><input type="text" id="m-name"></label>
+      <label class="field"><span class="lbl" data-i18n="type">Type</span><select id="m-type"><option value="ardop">ARDOP (TCP host)</option><option value="fake">Fake (demo, no audio)</option></select></label>
+      <label class="field"><span class="lbl" data-i18n="station_a">Station A (calls, sends): host:port</span><input type="text" id="m-a"></label>
+      <label class="field"><span class="lbl" data-i18n="station_b">Station B (answers): host:port</span><input type="text" id="m-b"></label>
+      <label class="field"><span class="lbl" data-i18n="calls">Callsigns A / B</span><input type="text" id="m-calls"></label>
+      <label class="field"><span class="lbl ab tip" tabindex="0" data-tip="ARDOP ARQ bandwidth: MAX = up to this bandwidth, FORCED = exactly this bandwidth.">ARQBW</span>
+        <select id="m-bw"><option>200MAX</option><option>500MAX</option><option>1000MAX</option><option>2000MAX</option><option>200FORCED</option><option>500FORCED</option><option>1000FORCED</option><option>2000FORCED</option></select></label>
+      <label class="field" id="ts-field"><span class="lbl" data-i18n="time_scale">Speed-up (fake only)</span><input type="number" id="m-ts" min="1" max="5000" step="1"></label>
+    </div>
+    <span class="small muted" data-i18n="data_port_note">The data port is the command port + 1 (ARDOP default 8515/8516).</span>
+  </fieldset>
+  <fieldset><legend class="lbl" data-i18n="control">Channel control (two one-way channels)</legend>
+    <label class="field"><span class="lbl" data-i18n="ctl_type">How</span>
+      <select id="c-type"><option value="http" data-i18n="ctl_http">Two running ionos serve instances</option><option value="local" data-i18n="ctl_local">Two channels inside this server (devices below)</option><option value="fake" data-i18n="ctl_fake">No audio (fake modem only)</option></select></label>
+    <div id="c-http" class="two">
+      <label class="field"><span class="lbl">A → B URL</span><input type="text" id="c-ab"></label>
+      <label class="field"><span class="lbl">B → A URL</span><input type="text" id="c-ba"></label>
+    </div>
+    <div id="c-local" class="two">
+      <label class="field"><span class="lbl">A → B input / output</span><input type="text" id="d-ab" placeholder="CABLE-A Output / CABLE-B Input"></label>
+      <label class="field"><span class="lbl">B → A input / output</span><input type="text" id="d-ba" placeholder="CABLE-C Output / CABLE-D Input"></label>
+    </div>
+  </fieldset>
+</section>
+
+<section class="card" aria-labelledby="gr-h">
+  <h2 id="gr-h" class="h" data-i18n="grid">Channels, SNR and seeds</h2>
+  <div class="field"><span class="lbl" data-i18n="channels">Channels</span><div class="seg" id="chs"></div></div>
+  <div class="two">
+    <div class="field"><span class="lbl" data-i18n="paths">Paths</span><div class="seg" id="paths"></div></div>
+    <label class="field"><span class="lbl ab tip" tabindex="0" data-tip-i18n="tip_ref" data-tip="Equal peak power: the SNR refers to a sine with the modem's peak amplitude, so modems with a high crest factor are not favoured. Average power: the SNR refers to the modem's mean power.">SNR reference</span>
+      <select id="ref"><option value="peak" data-i18n="ref_peak">Equal peak power</option><option value="rms" data-i18n="ref_rms">Average power</option></select></label>
+  </div>
+  <label class="field"><span class="lbl" data-i18n="snr_list">SNR values in dB (3 kHz), comma separated</span><input type="text" id="snrs"></label>
+  <label class="field"><span class="lbl" data-i18n="seeds">Channel seeds (e.g. 1-6 or 1,2,5)</span><input type="text" id="seeds"></label>
+  <div class="field"><span class="lbl" data-i18n="payloads">Payload per SNR (bytes)</span><div class="paytbl" id="pays"></div></div>
+  <div class="two">
+    <label class="field"><span class="lbl" data-i18n="conn_to">Connect time limit (s)</span><input type="number" id="t-conn" min="10" step="10"></label>
+    <label class="field"><span class="lbl ab tip" tabindex="0" data-tip-i18n="tip_runto" data-tip="A run ends after base + payload / minimum rate seconds. Runs that do not finish count with their time.">Run limit: base (s) / min. rate (B/s)</span>
+      <span class="row"><input type="number" id="t-base" class="num" min="10" step="10"><input type="number" id="t-rate" class="num" min="1" step="1"></span></label>
+  </div>
+  <div class="btns"><button type="button" class="btn" id="check-btn" data-i18n="check">Check plan</button><span class="small" id="check-out"></span></div>
+  <button type="button" class="adv-btn lbl" id="json-toggle">▸ <span data-i18n="json">Plan as JSON (all fields, several modems)</span></button>
+  <div id="json-box" hidden class="field"><textarea id="json" spellcheck="false"></textarea>
+    <div class="btns"><button type="button" class="btn" id="json-apply" data-i18n="json_apply">Apply JSON</button></div></div>
+</section>
+
+<section class="card" aria-labelledby="pr-h">
+  <h2 id="pr-h" class="h" data-i18n="progress">Progress</h2>
+  <div class="meter"><div class="meter-head"><span class="lbl" id="prog-text">—</span><span class="mono small" id="prog-eta"></span></div>
+    <div class="bar"><div id="prog-bar"></div></div></div>
+  <div class="small mono" id="current">—</div>
+  <button type="button" class="btn" id="stop-btn" disabled data-i18n="stop">Stop after the current run</button>
+  <pre class="log" id="log" aria-live="polite"></pre>
+  <span class="small muted" id="root-note"></span>
+</section>
+</div>
+
+<section class="card" aria-labelledby="rs-h">
+  <div class="row between"><h2 id="rs-h" class="h" data-i18n="results">Results: bytes per minute</h2>
+    <span class="row"><select id="res-name" class="auto"></select><select id="res-ch" class="auto"></select>
+      <button type="button" class="btn" id="report-btn" data-i18n="report">Create PDF report</button><a id="report-link" hidden target="_blank" rel="noopener">PDF</a></span></div>
+  <div class="plot"><canvas id="chart"></canvas><div class="plot-note" id="chart-note"><span data-i18n="no_results">No results yet</span></div></div>
+  <div class="res-wrap"><table class="res" id="res-table"></table></div>
+  <p class="small muted" data-i18n="bpm_note">Bytes per minute = all bytes delivered / all session time at a point, so failed runs count against the modem. Runs done = complete transfers / runs.</p>
+</section>
+</main>
+</body>
+</html>
