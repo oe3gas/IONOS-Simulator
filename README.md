@@ -13,7 +13,7 @@ interface, see `docs/modem-test.md`).
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"          # live audio and GUI: pip install -e ".[dev,audio,gui]"
+pip install -e ".[dev]"          # live audio, GUI, reports: pip install -e ".[dev,audio,gui,report]"
 python -m pytest -q
 # optionally including the comparison against the firmware:
 IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
@@ -29,6 +29,7 @@ ionos live --device "CABLE" --channel MPM --snr 10 --unmute      # modem A -> ch
 ionos live --simulate --test-tone 1000 --duration 5             # no hardware needed
 ionos serve                                                     # web GUI on http://127.0.0.1:8765/
 ionos modemtest plan.json --out results/                        # ARDOP throughput runs (docs/modem-test.md)
+ionos report results/ --out report/                             # PDF/PNG/CSV: bytes/min versus SNR
 ```
 
 ## Python example

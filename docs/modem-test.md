@@ -2,7 +2,7 @@
 
 `ionos modemtest` measures the ARQ throughput of HF data modems through the simulator, run after run,
 for a grid of channels, SNR values and channel seeds. The results (one JSON line per run) are the input
-for the comparison report (`ionos report`, next step). ARDOP is supported first (TCP host interface);
+for the comparison report (`ionos report`, see below). ARDOP is supported first (TCP host interface);
 VARA follows.
 
 ## What one run does
@@ -105,6 +105,30 @@ Start with fewer seeds and channels.
     software; a built-in fake TNC pair speaks the ARDOP host protocol with an invented throughput
     curve, faster than real time. For trying the tool and for the automated tests only; its numbers
     say nothing about ARDOP.
+
+## Report: `ionos report`
+
+```bash
+pip install -e ".[report]"        # matplotlib
+ionos report results/ --out report/ --title "ARDOP 2000 Hz" \
+    --label "ARDOP=ARDOP 2000MAX" --note "ARDOP drive level -6 dBFS peak"
+ionos report ardop-results/ vara-results/ --out compare/      # several result directories
+```
+
+One page per channel (A4 landscape) in `report.pdf`, the same pages as PNG and all points in
+`summary.csv`. Each page has:
+
+* a plot of bytes per minute versus SNR in 3 kHz, one line per modem (up to four, each with its own
+  colour, line style and marker), high SNR on the left;
+* a table with B/min per SNR, the ratio of the first modem to each other modem, and "runs done"
+  (complete transfers / runs);
+* a footnote with the conditions: modem versions and channel seeds, profile, number of paths and the
+  ITU-R F.1487 match (MPD and the 4-path variants are marked as IONOS-specific), simulator bandwidth,
+  SNR reference (equal peak or average power), the B/min definition and the payload table.
+
+Bytes per minute at a point = all bytes delivered / all session time of the runs at that point, so
+failed runs count against the modem. If the same run (modem, channel, paths, SNR, seed) appears in
+several result files, the later file wins, so a repeated run can replace an earlier one.
 
 ## ARDOP host interface (what the tool uses)
 

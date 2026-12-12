@@ -130,8 +130,28 @@ def build_parser() -> argparse.ArgumentParser:
     mt.add_argument("--init", metavar="FILE", help="write an example plan to FILE and exit")
     mt.add_argument("--dry-run", action="store_true", help="list the runs and the estimated duration, run nothing")
     mt.add_argument("--limit", type=int, help="stop after N runs (the next start resumes)")
+    rp = sub.add_parser("report", help="modem comparison report (PDF, PNG, CSV) from modemtest results")
+    rp.add_argument("results", nargs="+", help="result directories of ionos modemtest (or results.jsonl files)")
+    rp.add_argument("--out", default="modemtest-report", help="output directory")
+    rp.add_argument("--title", default="", help="subtitle on every page")
+    rp.add_argument("--note", default="", help="text added to the footnote (e.g. modem settings)")
+    rp.add_argument("--label", action="append", default=[], metavar="NAME=TEXT",
+                    help="display name for a modem, e.g. ARDOP='ARDOP Burst 2400' (repeatable)")
     sub.add_parser("version", help="print the software version")
     return ap
+
+
+def _report(args) -> int:
+    from .lab.report import render_report
+    labels = {}
+    for item in args.label:
+        if "=" not in item:
+            raise ConfigError(f"--label {item!r}: use NAME=TEXT")
+        k, v = item.split("=", 1)
+        labels[k] = v
+    files = render_report(args.results, args.out, title=args.title, notes=args.note, labels=labels)
+    print(f"report: {files['pdf']}, summary: {files['csv']}, {len(files['png'])} PNG")
+    return 0
 
 
 def _modemtest(args) -> int:
@@ -237,6 +257,13 @@ def main(argv=None) -> int:
         try:
             return _serve(args)
         except ConfigError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    if args.cmd == "report":
+        from .lab.report import ReportError
+        try:
+            return _report(args)
+        except (ConfigError, ReportError, json.JSONDecodeError, KeyError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
     if args.cmd == "modemtest":
