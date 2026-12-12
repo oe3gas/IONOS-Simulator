@@ -1,3 +1,3 @@
 """IONOS-Sim: software re-implementation of the IONOS HF channel simulator."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

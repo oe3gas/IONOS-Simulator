@@ -1,4 +1,4 @@
-"""Command line interface: `ionos render`, `ionos sweep`, `ionos version`."""
+"""Command line interface: `ionos render|sweep|devices|live|version`."""
 from __future__ import annotations
 
 import argparse
@@ -45,7 +45,7 @@ def load_config(args, single: bool = True) -> ChannelConfig:
     return ChannelConfig.from_dict(data)
 
 
-def _common(p: argparse.ArgumentParser, single: bool = True):
+def _config_flags(p: argparse.ArgumentParser, single: bool = True):
     p.add_argument("--config", help="JSON file with channel configuration fields")
     p.add_argument("--set", action="append", metavar="KEY=VALUE",
                    help="override one configuration field (repeatable), e.g. --set fade_depth_db=10")
@@ -56,6 +56,10 @@ def _common(p: argparse.ArgumentParser, single: bool = True):
         p.add_argument("--paths", type=int, choices=(2, 4))
         p.add_argument("--bandwidth", type=int, choices=(3000, 6000))
         p.add_argument("--seed", type=int)
+
+
+def _common(p: argparse.ArgumentParser, single: bool = True):
+    _config_flags(p, single)
     p.add_argument("--input", required=True, help="input WAV file")
     p.add_argument("--input-map", choices=INPUT_MAPS,
                    help="required for multi-channel files: stereo (L->CH1, R->CH2), left or right")
@@ -85,8 +89,77 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seeds", default="1,2,3")
     s.add_argument("--no-audio", action="store_true", help="keep only the reports, delete the WAVs")
     s.add_argument("--max-runtime", type=float, help="stop the sweep after this many seconds")
+    d = sub.add_parser("devices", help="list audio devices (needs sounddevice/PortAudio)")
+    d.add_argument("--json", action="store_true")
+    lv = sub.add_parser("live", help="run the channel on live audio (sound card or virtual cable)")
+    _config_flags(lv)
+    lv.add_argument("--device", help="input and output device (index or part of the name)")
+    lv.add_argument("--input-device", help="input device, if different")
+    lv.add_argument("--output-device", help="output device, if different")
+    lv.add_argument("--rate", type=int, default=48000, help="device sample rate (default 48000)")
+    lv.add_argument("--block", type=int, default=256, help="frames per block (default 256)")
+    lv.add_argument("--latency", choices=("low", "high"), default="low", help="PortAudio latency hint")
+    lv.add_argument("--route", action="append", metavar="IN:OUT[@cfg.json]",
+                    help="L:0 (default), R:1, LR:0,1 (original half-duplex mix); repeat for duplex")
+    lv.add_argument("--duplex", action="store_true",
+                    help="shorthand for --route L:0 --route R:1 (two engines, independent seeds)")
+    lv.add_argument("--unmute", action="store_true", help="start with audio output enabled")
+    lv.add_argument("--test-tone", type=float, metavar="HZ", help="replace the input by a test tone")
+    lv.add_argument("--duration", type=float, help="stop after this many seconds")
+    lv.add_argument("--status-interval", type=float, default=1.0, help="seconds between status lines")
+    lv.add_argument("--status-json", help="append status as JSON lines to this file")
+    lv.add_argument("--no-commands", action="store_true", help="do not read commands from stdin")
+    lv.add_argument("--simulate", action="store_true",
+                    help="no audio hardware: drive the pipeline with a simulated device (silence/tone)")
     sub.add_parser("version", help="print the software version")
     return ap
+
+
+def _devices(args) -> int:
+    from .audio.backend import list_devices
+    devs = list_devices()
+    if args.json:
+        from dataclasses import asdict
+        print(json.dumps([asdict(d) for d in devs], indent=2))
+        return 0
+    for d in devs:
+        mark = ("<" if d.default_input else " ") + (">" if d.default_output else " ")
+        print(f"{mark}{d.index:3d}  {d.name}  [{d.hostapi}]  in {d.max_input_channels} / "
+              f"out {d.max_output_channels}  {d.default_samplerate:.0f} Hz")
+    print("(< default input, > default output)")
+    return 0
+
+
+def _live(args) -> int:
+    from .audio.backend import FakeBackend, SoundDeviceBackend, resolve_device
+    from .audio.live import HELP, needed_channels, parse_route, run_session
+    from .audio.pipeline import LivePipeline
+    base = load_config(args)
+    specs = args.route or (["L:0", "R:1"] if args.duplex else ["L:0"])
+    routes = [parse_route(sp, base, i) for i, sp in enumerate(specs)]
+    cin, cout = needed_channels(routes)
+    pipe = LivePipeline(routes, args.rate, cin, cout, block_size=args.block)
+    pipe.muted = not args.unmute
+    pipe.test_tone_hz = args.test_tone
+    if args.simulate:
+        backend = FakeBackend(args.rate, cin, cout, args.block)
+        start = backend.start
+        backend.start = lambda cb: start(cb, realtime=True)
+    else:
+        dev_in = resolve_device(args.input_device or args.device, "input")
+        dev_out = resolve_device(args.output_device or args.device, "output")
+        backend = SoundDeviceBackend(dev_in, dev_out, args.rate, cin, cout, args.block, args.latency)
+    for i, r in enumerate(routes):
+        print(f"route {i}: in {r.inputs} -> out {','.join(map(str, r.outputs))}: {r.config.profile} "
+              f"{r.config.channel}, SNR {r.config.snr_db} dB, seed {r.config.seed}")
+    print(("output MUTED, type 'unmute' to enable. " if pipe.muted else "") + HELP)
+    commands = None if args.no_commands or not sys.stdin or sys.stdin.closed else sys.stdin
+    tel = run_session(pipe, backend, duration_s=args.duration, status_interval_s=args.status_interval,
+                      status_json=args.status_json, commands=commands)
+    print(f"stopped after {tel.blocks_processed} blocks; overflow {tel.input_overflow_frames}, "
+          f"underflow {tel.output_underflow_frames}, drift -{tel.drift_dropped_frames}/"
+          f"+{tel.drift_inserted_frames}, xruns {tel.callback_xruns}, clipped {tel.clipped_samples}")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -94,6 +167,13 @@ def main(argv=None) -> int:
     if args.cmd == "version":
         print(f"ionos-sim {__version__}")
         return 0
+    if args.cmd in ("devices", "live"):
+        from .audio.backend import AudioBackendError
+        try:
+            return _devices(args) if args.cmd == "devices" else _live(args)
+        except (AudioBackendError, ConfigError, ValueError, FileNotFoundError, json.JSONDecodeError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     try:
         kw = dict(input_map=args.input_map, out_channels=args.out_channels, fmt=args.format,
                   tail_s=args.tail, compensate_latency=args.compensate_latency,

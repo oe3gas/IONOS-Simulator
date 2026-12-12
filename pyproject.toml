@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ionos-sim"
-version = "0.2.0"
+version = "0.3.0"
 description = "Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -15,6 +15,7 @@ ionos = "ionos.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+audio = ["sounddevice>=0.4.6"]
 
 [tool.setuptools.packages.find]
 include = ["ionos*"]

@@ -1,16 +1,17 @@
 # IONOS-Sim
 
 Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing.
-Status: steps 1–4 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
+Status: steps 1–5 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
 in the profiles **IONOS Compatibility** (bit-level emulation of the Teensy firmware) and **Scientific Watterson**
 (physically normalized float64 model, see `docs/scientific-profile.md`), and the offline command line tool
-(`ionos render`, `ionos sweep`, see `docs/offline-cli.md`). No live audio, API or GUI yet.
+(`ionos render`, `ionos sweep`, see `docs/offline-cli.md`) and live audio through a sound card or virtual
+audio cable (`ionos live`, see `docs/live-audio.md`). No API or GUI yet.
 
 ## Installation (development)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"          # add ,audio for live audio: pip install -e ".[dev,audio]"
 python -m pytest -q
 # optionally including the comparison against the firmware:
 IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
@@ -21,6 +22,9 @@ IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
 ```bash
 ionos render --input modem_tx.wav --output rx.wav --channel MPP --snr 10
 ionos sweep  --input modem_tx.wav --outdir results/ --snr -10:30:2 --channels WGN,MPG,MPP --seeds 1,2,3
+ionos devices
+ionos live --device "CABLE" --channel MPM --snr 10 --unmute      # modem A -> channel -> modem B
+ionos live --simulate --test-tone 1000 --duration 5             # no hardware needed
 ```
 
 ## Python example
@@ -57,6 +61,7 @@ Channels: WGN, MPG, MPM, MPP, MPD; 2/4 paths; 3000/6000 Hz; SNR −40…+40 dB; 
 * `ionos/dsp/constants.json`: coefficients from firmware and library (`tools/extract_constants.py`)
 * `ionos/dsp/resample.py`: stateful band-limited resampler
 * `ionos/offline/`: WAV I/O and the render/sweep runner; `ionos/cli.py`: command line
+* `ionos/audio/`: live audio (ring buffers, DSP worker, PortAudio backend, simulated backend, session)
 * `ionos/control/models.py`: validated configuration
 * `docs/adr/0001-…`: architecture decisions; `docs/compat-deviations.md`: sources, measurements, known
   deviations
