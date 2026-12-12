@@ -114,3 +114,44 @@ def test_cli_init_and_dry_run(tmp_path, capsys):
     assert main(["modemtest", str(f), "--dry-run"]) == 0
     assert "216 runs" in capsys.readouterr().out
     assert main(["modemtest", str(f), "--out", str(tmp_path / "o")]) == 2   # no simulators running
+
+
+def test_vara_client_against_fake_tnc():
+    import time
+    from ionos.lab.vara import VaraClient
+    pair = FakeArdopPair(lambda d: ("WGN", 30.0), time_scale=500, protocol="vara")
+    a = VaraClient(pair.a.endpoint.host, pair.a.endpoint.port, pair.a.endpoint.data_port, name="A").open()
+    b = VaraClient(pair.b.endpoint.host, pair.b.endpoint.port, pair.b.endpoint.data_port, name="B").open()
+    try:
+        assert "VARA-FAKE" in a.setup("TEST1", 2300, 120, listen=False)
+        b.setup("TEST2", 2300, 120, listen=True)
+        a.call("TEST1", "TEST2", 3)
+        assert a.wait_for("CONNECTED", 5) == "CONNECTED TEST1 TEST2 2300"
+        assert a.connected_to == "TEST2" and a.bandwidth == 2300
+        a.send_data(b"vara" * 200)
+        for _ in range(300):
+            if b.rx_len() >= 800:
+                break
+            time.sleep(0.01)
+        assert b.take_rx() == b"vara" * 200
+        a.send("DISCONNECT")
+        assert a.wait_for("DISCONNECTED", 5)
+        with pytest.raises(Exception):
+            a.setup("TEST1", 1000, 120, listen=False)      # not a VARA HF bandwidth
+    finally:
+        a.close()
+        b.close()
+        pair.close()
+
+
+def test_runner_with_fake_vara(tmp_path):
+    plan = fake_plan(modems=[{"name": "VARA", "type": "fake", "fake_protocol": "vara", "time_scale": 500}],
+                     channels=["WGN"], seeds=[1])
+    assert Runner(plan, tmp_path, log=lambda s: None).run() == 2
+    rows = [json.loads(x) for x in (tmp_path / RESULTS).read_text().splitlines()]
+    ok = [r for r in rows if r["snr_db"] == 30][0]
+    assert ok["complete"] and ok["modem_bandwidth"] == "2300" and "VARA-FAKE" in ok["modem_version"]
+    with pytest.raises(ConfigError):
+        TestPlan.from_dict({"modems": [{"name": "V", "type": "vara", "vara_bw": 1000}]})
+    assert TestPlan.from_dict({"modems": [{"name": "V", "type": "vara", "a": {"port": 8300},
+                                           "b": {"port": 8310}}]}).modems[0].vara_bw == 2300

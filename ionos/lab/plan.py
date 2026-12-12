@@ -24,12 +24,14 @@ class Endpoint:
 @dataclass
 class ModemSpec:
     name: str = "ARDOP"
-    type: str = "ardop"                 # ardop (more adapters later), fake (tests and demos)
+    type: str = "ardop"                 # ardop, vara (VARA HF), fake (tests and demos)
     a: Endpoint = field(default_factory=Endpoint)                       # calling station
     b: Endpoint = field(default_factory=lambda: Endpoint(port=8517))    # answering station
     call_a: str = "TEST1"
     call_b: str = "TEST2"
-    arqbw: str = "2000MAX"
+    arqbw: str = "2000MAX"              # ARDOP only
+    vara_bw: int = 2300                 # VARA HF only: 500, 2300 or 2750 Hz
+    fake_protocol: str = "ardop"        # fake only: which host protocol the fake TNCs speak
     call_repeats: int = 5
     arq_timeout_s: int = 120
     time_scale: float = 1.0             # fake modems only: how much faster than real time
@@ -79,13 +81,19 @@ class TestPlan:
             if ch not in CHANNELS:
                 raise ConfigError(f"unknown channel {ch!r}")
         for m in self.modems:
-            if m.type not in ("ardop", "fake"):
-                raise ConfigError(f"modem {m.name}: type must be 'ardop' or 'fake'")
+            if m.type not in ("ardop", "vara", "fake"):
+                raise ConfigError(f"modem {m.name}: type must be 'ardop', 'vara' or 'fake'")
+            if m.vara_bw not in (500, 2300, 2750):
+                raise ConfigError(f"modem {m.name}: vara_bw must be 500, 2300 or 2750")
+            if m.fake_protocol not in ("ardop", "vara"):
+                raise ConfigError(f"modem {m.name}: fake_protocol must be 'ardop' or 'vara'")
         if self.control.get("type") not in ("http", "local", "fake"):
             raise ConfigError("control.type must be http, local or fake")
         for m in self.modems:
             if m.type == "fake" and self.control.get("type") != "fake":
                 raise ConfigError(f"modem {m.name}: fake modems need control type 'fake'")
+            if m.type != "fake" and self.control.get("type") == "fake":
+                raise ConfigError(f"modem {m.name}: a real modem needs a real channel (control http or local)")
             if m.type != "fake" and m.time_scale != 1.0:
                 raise ConfigError(f"modem {m.name}: time_scale is only for fake modems")
         if not self.seeds or not self.snr_db:

@@ -6,8 +6,8 @@ in the profiles **IONOS Compatibility** (bit-level emulation of the Teensy firmw
 (physically normalized float64 model, see `docs/scientific-profile.md`), and the offline command line tool
 (`ionos render`, `ionos sweep`, see `docs/offline-cli.md`) and live audio through a sound card or virtual
 audio cable (`ionos live`, see `docs/live-audio.md`), and a local web GUI with REST/WebSocket API
-(`ionos serve`, see `docs/web-gui.md`), and the modem test lab (`ionos modemtest`, ARDOP over its TCP host
-interface, see `docs/modem-test.md`).
+(`ionos serve`, see `docs/web-gui.md`), and the modem test lab (`ionos modemtest`, ARDOP and VARA HF over their TCP host
+interfaces, see `docs/modem-test.md`).
 
 ## Installation (development)
 

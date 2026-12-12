@@ -2,8 +2,8 @@
 
 `ionos modemtest` measures the ARQ throughput of HF data modems through the simulator, run after run,
 for a grid of channels, SNR values and channel seeds. The results (one JSON line per run) are the input
-for the comparison report (`ionos report`, see below). ARDOP is supported first (TCP host interface);
-VARA follows.
+for the comparison report (`ionos report`, see below). Supported: ARDOP and VARA HF, both over their
+TCP host interfaces.
 
 ## What one run does
 
@@ -95,6 +95,14 @@ Start with fewer seeds and channels.
 ```
 
 * `data_port` per endpoint defaults to port + 1.
+* VARA HF: `{"name": "VARA 2300", "type": "vara", "vara_bw": 2300, "a": {"port": 8300},
+  "b": {"port": 8310}}` (bandwidth 500, 2300 or 2750 Hz). Start two VARA HF instances with different
+  TCP ports in their settings, each on its own pair of virtual cables as above. VARA has no repeat count
+  in its CONNECT command; set the number of connect attempts in VARA. Unregistered VARA versions are
+  speed-limited: the version and registration messages VARA reports are stored with each run
+  (`modem_version`, `modem_registration`), check them before comparing.
+* To compare modems, list several modems in one plan (they run one after the other) or run separate
+  plans and give all result directories to `ionos report`.
 * `payload_bytes`: an SNR between two entries uses the lower entry.
 * `control`:
   * `{"type": "http", "a_to_b": URL, "b_to_a": URL}`: two running `ionos serve` instances (route 0).
@@ -149,6 +157,14 @@ One page per channel (A4 landscape) in `report.pdf`, the same pages as PNG and a
 Bytes per minute at a point = all bytes delivered / all session time of the runs at that point, so
 failed runs count against the modem. If the same run (modem, channel, paths, SNR, seed) appears in
 several result files, the later file wins, so a repeated run can replace an earlier one.
+
+## VARA HF host interface (what the tool uses)
+
+Command port (default 8300): `VERSION`, `MYCALL`, `BW500|BW2300|BW2750`, `COMPRESSION OFF`,
+`LISTEN ON|OFF`, `CONNECT <mycall> <target>`, `DISCONNECT`, `ABORT`, each ending in CR; asynchronous
+messages `CONNECTED <src> <dst> [<bw>]`, `DISCONNECTED`, `BUFFER <n>`, `PTT`, `BUSY`, `REGISTERED`,
+`OK`, `WRONG`. Data port (command port + 1): a plain byte stream in both directions. Not yet tested
+against a real VARA installation; please report differences.
 
 ## ARDOP host interface (what the tool uses)
 

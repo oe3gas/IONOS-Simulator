@@ -20,6 +20,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..control.standards import snr_ref_3khz
 from .ardop import ArdopClient, ModemError
+from .vara import VaraClient
 from .control import DIRECTIONS, ChannelControl, FakeControl, make_control
 from .plan import ModemSpec, TestPlan
 
@@ -41,13 +42,16 @@ def run_key(r: dict) -> tuple:
     return (r["modem"], r["channel"], int(r["paths"]), float(r["snr_db"]), int(r["seed"]))
 
 
-class ArdopPair:
-    """Two ARDOP TNCs, A calls and sends, B listens and receives."""
+class ModemPair:
+    """Two modems (ARDOP or VARA host interface), A calls and sends, B listens and receives."""
 
     def __init__(self, spec: ModemSpec, a: Optional[ArdopClient] = None, b: Optional[ArdopClient] = None):
         self.spec = spec
-        self.a = a or ArdopClient(spec.a.host, spec.a.port, spec.a.data_port, name=f"{spec.name} A")
-        self.b = b or ArdopClient(spec.b.host, spec.b.port, spec.b.data_port, name=f"{spec.name} B")
+        vara = spec.type == "vara" or (spec.type == "fake" and spec.fake_protocol == "vara")
+        cls = VaraClient if vara else ArdopClient
+        self.a = a or cls(spec.a.host, spec.a.port, spec.a.data_port, name=f"{spec.name} A")
+        self.b = b or cls(spec.b.host, spec.b.port, spec.b.data_port, name=f"{spec.name} B")
+        self.bandwidth = spec.vara_bw if vara else spec.arqbw
         self.version: Optional[str] = None
         self.scale = spec.time_scale
 
@@ -55,8 +59,8 @@ class ArdopPair:
         self.a.open()
         self.b.open()
         s = self.spec
-        self.version = self.a.setup(s.call_a, s.arqbw, s.arq_timeout_s, listen=False)
-        self.b.setup(s.call_b, s.arqbw, s.arq_timeout_s, listen=True)
+        self.version = self.a.setup(s.call_a, self.bandwidth, s.arq_timeout_s, listen=False)
+        self.b.setup(s.call_b, self.bandwidth, s.arq_timeout_s, listen=True)
         return self
 
     def close(self) -> None:
@@ -67,16 +71,20 @@ class ArdopPair:
                 pass
             c.close()
 
+    @property
+    def registration(self) -> Optional[str]:
+        return getattr(self.a, "registration", None)
+
     def run_transfer(self, data: bytes, connect_timeout_s: float, run_timeout_s: float) -> dict:
         """One ARQ transfer A -> B. Times in the result are modem (real-time) seconds."""
         a, b, sc = self.a, self.b, self.scale
         a.reset_link()
         b.reset_link()
-        b.send("LISTEN TRUE")
+        b.listen(True)
         t0 = time.monotonic()
         res = {"outcome": "ok", "connect_s": None, "transfer_s": None, "bytes_sent": len(data),
                "bytes_delivered": 0, "complete": False, "bandwidth_hz": None, "message": ""}
-        a.send(f"ARQCALL {self.spec.call_b} {self.spec.call_repeats}")
+        a.call(self.spec.call_a, self.spec.call_b, self.spec.call_repeats)
         line = a.wait_for(("CONNECTED", "DISCONNECTED", "REJECTED", "STATUS CONNECT TO"), connect_timeout_s / sc)
         if not line or not line.upper().startswith("CONNECTED"):
             a.send("ABORT")
@@ -120,6 +128,9 @@ class ArdopPair:
         return res
 
 
+ArdopPair = ModemPair   # name of the first version
+
+
 class Runner:
     def __init__(self, plan: TestPlan, outdir, control: Optional[ChannelControl] = None,
                  log: Callable[[str], None] = print, pair_factory=None):
@@ -152,7 +163,7 @@ class Runner:
             f.write(json.dumps(row) + "\n")
 
     # ------------------------------------------------------------ setup
-    def _make_pair(self, spec: ModemSpec) -> ArdopPair:
+    def _make_pair(self, spec: ModemSpec) -> ModemPair:
         if self.pair_factory:
             return self.pair_factory(spec, self.control)
         if spec.type == "fake":
@@ -162,10 +173,10 @@ class Runner:
             def quality(direction):
                 cfg = ctl.configs.get(direction) if isinstance(ctl, FakeControl) else None
                 return (cfg.channel, snr_ref_3khz(cfg.snr_db, cfg.bandwidth_hz)) if cfg else None
-            fake = FakeArdopPair(quality, time_scale=spec.time_scale)
+            fake = FakeArdopPair(quality, time_scale=spec.time_scale, protocol=spec.fake_protocol)
             self._fakes.append(fake)
             spec = ModemSpec(**{**vars(spec), "a": fake.a.endpoint, "b": fake.b.endpoint})
-        return ArdopPair(spec)
+        return ModemPair(spec)
 
     def _configure(self, channel: str, snr: float, seed: int) -> None:
         p = self.plan
@@ -173,7 +184,7 @@ class Runner:
             s = seed if d == "a_to_b" else seed + p.reverse_seed_offset
             self.control.configure(d, p.channel_config(channel, snr, s, (self.peak or {}).get(d)))
 
-    def _calibrate(self, pair: ArdopPair) -> None:
+    def _calibrate(self, pair: ModemPair) -> None:
         """Measures the modems' peak level once (auto calibration on a short transfer at high SNR)."""
         f = self.out / CALIBRATION
         if f.exists():
@@ -235,7 +246,7 @@ class Runner:
                 f.close()
         return count
 
-    def _one(self, pair: ArdopPair, spec: ModemSpec, r: dict, i: int, total: int) -> None:
+    def _one(self, pair: ModemPair, spec: ModemSpec, r: dict, i: int, total: int) -> None:
         p = self.plan
         self._configure(r["channel"], r["snr_db"], r["seed"])
         started = _now()
@@ -243,6 +254,7 @@ class Runner:
                                 p.run_timeout(r["payload_bytes"]))
         st = {d: self.control.status(d) for d in DIRECTIONS}
         row = {**r, **res, "started_at": started, "modem_type": spec.type, "modem_version": pair.version,
+               "modem_bandwidth": str(pair.bandwidth), "modem_registration": pair.registration,
                "snr_reference": p.snr_reference, "bandwidth_hz_sim": p.bandwidth_hz, "profile": p.profile,
                "snr_db_3k": snr_ref_3khz(r["snr_db"], p.bandwidth_hz),
                "seed_b_to_a": r["seed"] + p.reverse_seed_offset,

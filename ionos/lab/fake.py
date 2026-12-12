@@ -1,4 +1,4 @@
-"""A fake pair of ARDOP TNCs speaking the TCP host protocol, for tests and dry runs.
+"""A fake pair of TNCs speaking the ARDOP or VARA TCP host protocol, for tests and dry runs.
 
 The two TNCs share an imaginary radio link whose throughput follows the SNR and
 channel the channel control has set for each direction, so a whole test plan
@@ -70,7 +70,7 @@ class _FakeTnc:
     def deliver(self, data: bytes) -> None:
         try:
             if self.data:
-                self.data.sendall(struct.pack(">H", len(data) + 3) + b"ARQ" + data)
+                self.data.sendall(data if self.pair.vara else struct.pack(">H", len(data) + 3) + b"ARQ" + data)
         except OSError:
             pass
 
@@ -91,9 +91,13 @@ class _FakeTnc:
     def _data_loop(self) -> None:
         try:
             while True:
-                hdr = self._recv_exact(2)
-                (n,) = struct.unpack(">H", hdr)
-                payload = self._recv_exact(n)
+                if self.pair.vara:
+                    payload = self.data.recv(65536)
+                    if not payload:
+                        return
+                else:
+                    (n,) = struct.unpack(">H", self._recv_exact(2))
+                    payload = self._recv_exact(n)
                 with self.lock:
                     self.outbox += payload
                 self.say(f"BUFFER {len(self.outbox)}")
@@ -121,8 +125,10 @@ class _FakeTnc:
 class FakeArdopPair:
     """Two fake TNCs. `channel(direction)` returns (channel name, SNR in 3 kHz) or None."""
 
-    def __init__(self, channel: Callable[[str], Optional[tuple]], time_scale: float = 50.0, seed: int = 0):
+    def __init__(self, channel: Callable[[str], Optional[tuple]], time_scale: float = 50.0, seed: int = 0,
+                 protocol: str = "ardop"):
         self.channel = channel
+        self.vara = protocol == "vara"
         self.time_scale = float(time_scale)
         self.rng = random.Random(seed)
         self.a, self.b = _FakeTnc(self, "A"), _FakeTnc(self, "B")
@@ -147,9 +153,11 @@ class FakeArdopPair:
         if key == "MYCALL" and len(words) > 1:
             t.mycall = words[1].upper()
         elif key == "LISTEN" and len(words) > 1:
-            t.listen = words[1].upper() == "TRUE"
+            t.listen = words[1].upper() in ("TRUE", "ON")
         elif key == "VERSION":
-            t.say("VERSION ARDOP-FAKE 1.0 (ionos test double)")
+            t.say(f"VERSION {'VARA' if self.vara else 'ARDOP'}-FAKE 1.0 (ionos test double)")
+        elif key == "CONNECT" and self.vara and len(words) > 2:
+            threading.Thread(target=self._call, args=(t, words[2].upper(), 3), daemon=True).start()
         elif key == "ARQCALL" and len(words) > 1:
             threading.Thread(target=self._call, args=(t, words[1].upper(), int(words[2]) if len(words) > 2 else 5),
                              daemon=True).start()
@@ -161,7 +169,9 @@ class FakeArdopPair:
             with t.lock:
                 t.outbox.clear()
             t.say("BUFFER 0")
-        if key != "VERSION":
+        if self.vara and key != "VERSION":
+            t.say("OK")
+        elif key != "VERSION":
             t.say(f"{key} now {' '.join(words[1:])}" if len(words) > 1 else key)
 
     def _direction(self, sender: _FakeTnc) -> str:
@@ -173,7 +183,8 @@ class FakeArdopPair:
 
     def _call(self, caller: _FakeTnc, target: str, repeats: int) -> None:
         callee = self.other(caller)
-        caller.say("NEWSTATE ISS")
+        if not self.vara:
+            caller.say("NEWSTATE ISS")
         for _ in range(max(1, repeats)):
             self._sleep(3.0)
             ch, snr = self._quality(caller)
@@ -185,12 +196,17 @@ class FakeArdopPair:
                     self.connected = True
                     self._link_id += 1
                     link = self._link_id
-                caller.say(f"CONNECTED {callee.mycall} 2000")
-                callee.say(f"CONNECTED {caller.mycall} 2000")
+                if self.vara:
+                    caller.say(f"CONNECTED {caller.mycall} {callee.mycall} 2300")
+                    callee.say(f"CONNECTED {caller.mycall} {callee.mycall} 2300")
+                else:
+                    caller.say(f"CONNECTED {callee.mycall} 2000")
+                    callee.say(f"CONNECTED {caller.mycall} 2000")
                 threading.Thread(target=self._link, args=(link,), daemon=True).start()
                 return
-        caller.say(f"STATUS CONNECT TO {target} FAILED!")
-        caller.say("NEWSTATE DISC")
+        if not self.vara:
+            caller.say(f"STATUS CONNECT TO {target} FAILED!")
+            caller.say("NEWSTATE DISC")
         caller.say("DISCONNECTED")
 
     def _link(self, link: int) -> None:
@@ -221,7 +237,8 @@ class FakeArdopPair:
             was, self.connected = self.connected, False
         if was:
             for t in (self.a, self.b):
-                t.say("NEWSTATE DISC")
+                if not self.vara:
+                    t.say("NEWSTATE DISC")
                 t.say("DISCONNECTED")
 
     def close(self) -> None:

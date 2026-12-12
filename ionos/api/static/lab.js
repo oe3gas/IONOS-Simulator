@@ -11,7 +11,7 @@ const DE = {
   lab_sub: 'Modem-Testlabor', nav_live: 'Live-Kanal', nav_lab: 'Testlabor', start: 'Test starten', plan: 'Testplan',
   name: 'Name (Ergebnisordner)', modem: 'Modem', type: 'Typ', station_a: 'Station A (ruft, sendet): host:port',
   station_b: 'Station B (antwortet): host:port', calls: 'Rufzeichen A / B', time_scale: 'Beschleunigung (nur Fake)',
-  data_port_note: 'Der Datenport ist Befehlsport + 1 (ARDOP-Standard 8515/8516).',
+  data_port_note: 'Der Datenport ist Befehlsport + 1 (ARDOP-Standard 8515/8516, VARA 8300/8301). Nicht registrierte VARA-Versionen sind in der Geschwindigkeit begrenzt.', vara_bw: 'VARA-Bandbreite',
   control: 'Kanalsteuerung (zwei Einweg-Kanäle)', ctl_type: 'Wie', ctl_http: 'Zwei laufende ionos-serve-Instanzen',
   ctl_local: 'Zwei Kanäle in diesem Server (Geräte unten)', ctl_fake: 'Ohne Audio (nur Fake-Modem)',
   grid: 'Kanäle, SNR und Seeds', channels: 'Kanäle', paths: 'Pfade', ref_peak: 'Gleiche Spitzenleistung',
@@ -71,11 +71,13 @@ function seg(container, items, active, onClick) {
 }
 
 /* ------------------------------------------------------------------ plan <-> form */
+function showBw(type) { $('vbw-field').hidden = type !== 'vara'; $('abw-field').hidden = type === 'vara'; }
 function planToForm() {
   const p = L.plan, m = p.modems[0];
   $('m-name').value = m.name; $('m-type').value = m.type; $('m-a').value = hp(m.a); $('m-b').value = hp(m.b);
   $('m-calls').value = `${m.call_a} / ${m.call_b}`; $('m-bw').value = m.arqbw; $('m-ts').value = m.time_scale;
   $('ts-field').hidden = m.type !== 'fake';
+  $('m-vbw').value = String(m.vara_bw || 2300); showBw(m.type);
   const c = p.control || {};
   $('c-type').value = c.type || 'http'; $('c-ab').value = c.a_to_b || ''; $('c-ba').value = c.b_to_a || '';
   const dv = (d) => (c.devices && c.devices[d]) ? `${c.devices[d].input} / ${c.devices[d].output}` : '';
@@ -116,7 +118,7 @@ function formToPlan() {
   m.a = parseHp($('m-a').value, 8515); m.b = parseHp($('m-b').value, 8517);
   const calls = $('m-calls').value.split('/').map((x) => x.trim().toUpperCase()).filter(Boolean);
   if (calls.length === 2) { m.call_a = calls[0]; m.call_b = calls[1]; }
-  m.arqbw = $('m-bw').value; m.time_scale = m.type === 'fake' ? Math.max(1, +$('m-ts').value || 1) : 1.0;
+  m.arqbw = $('m-bw').value; m.vara_bw = +$('m-vbw').value; m.time_scale = m.type === 'fake' ? Math.max(1, +$('m-ts').value || 1) : 1.0;
   const ct = $('c-type').value;
   if (ct === 'http') p.control = { type: 'http', a_to_b: $('c-ab').value.trim(), b_to_a: $('c-ba').value.trim() };
   else if (ct === 'local') {
@@ -285,7 +287,13 @@ async function makeReport() {
 /* ------------------------------------------------------------------ init */
 function wire() {
   $('start-btn').onclick = startStop; $('stop-btn').onclick = stop; $('check-btn').onclick = checkPlan;
-  $('m-type').onchange = () => { $('ts-field').hidden = $('m-type').value !== 'fake'; if ($('m-type').value === 'fake') { $('c-type').value = 'fake'; if (+$('m-ts').value <= 1) $('m-ts').value = 200; } $('c-type').onchange(); };
+  $('m-type').onchange = () => {
+    const ty = $('m-type').value; showBw(ty);
+    const ports = ty === 'vara' ? ['8300', '8310'] : ['8515', '8517'];
+    [['m-a', 0], ['m-b', 1]].forEach(([id, i]) => { const v = $(id).value; if (/:(8515|8517|8300|8310)$/.test(v)) $(id).value = v.replace(/:\d+$/, ':' + ports[i]); });
+    if (ty === 'vara' && !$('m-name').value.toUpperCase().includes('VARA')) $('m-name').value = 'VARA';
+    if (ty === 'ardop' && $('m-name').value === 'VARA') $('m-name').value = 'ARDOP';
+    $('ts-field').hidden = $('m-type').value !== 'fake'; if ($('m-type').value === 'fake') { $('c-type').value = 'fake'; if (+$('m-ts').value <= 1) $('m-ts').value = 200; } $('c-type').onchange(); };
   $('c-type').onchange = () => { $('c-http').hidden = $('c-type').value !== 'http'; $('c-local').hidden = $('c-type').value !== 'local'; };
   $('snrs').onchange = () => { try { formToPlan(); } catch (e) { /* shown on check */ } renderPayloads(); };
   $('json-toggle').onclick = () => { const b = $('json-box'); b.hidden = !b.hidden; $('json-toggle').firstChild.textContent = b.hidden ? '▸ ' : '▾ '; try { formToPlan(); } catch (e) { /* keep */ } };

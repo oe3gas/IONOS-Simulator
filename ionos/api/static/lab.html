@@ -28,15 +28,17 @@
   <fieldset><legend class="lbl" data-i18n="modem">Modem</legend>
     <div class="two">
       <label class="field"><span class="lbl">Name</span><input type="text" id="m-name"></label>
-      <label class="field"><span class="lbl" data-i18n="type">Type</span><select id="m-type"><option value="ardop">ARDOP (TCP host)</option><option value="fake">Fake (demo, no audio)</option></select></label>
+      <label class="field"><span class="lbl" data-i18n="type">Type</span><select id="m-type"><option value="ardop">ARDOP (TCP host)</option><option value="vara">VARA HF (TCP host)</option><option value="fake">Fake (demo, no audio)</option></select></label>
       <label class="field"><span class="lbl" data-i18n="station_a">Station A (calls, sends): host:port</span><input type="text" id="m-a"></label>
       <label class="field"><span class="lbl" data-i18n="station_b">Station B (answers): host:port</span><input type="text" id="m-b"></label>
       <label class="field"><span class="lbl" data-i18n="calls">Callsigns A / B</span><input type="text" id="m-calls"></label>
-      <label class="field"><span class="lbl ab tip" tabindex="0" data-tip="ARDOP ARQ bandwidth: MAX = up to this bandwidth, FORCED = exactly this bandwidth.">ARQBW</span>
+      <label class="field" id="vbw-field"><span class="lbl" data-i18n="vara_bw">VARA bandwidth</span>
+        <select id="m-vbw"><option value="500">500 Hz</option><option value="2300">2300 Hz</option><option value="2750">2750 Hz</option></select></label>
+      <label class="field" id="abw-field"><span class="lbl ab tip" tabindex="0" data-tip="ARDOP ARQ bandwidth: MAX = up to this bandwidth, FORCED = exactly this bandwidth.">ARQBW</span>
         <select id="m-bw"><option>200MAX</option><option>500MAX</option><option>1000MAX</option><option>2000MAX</option><option>200FORCED</option><option>500FORCED</option><option>1000FORCED</option><option>2000FORCED</option></select></label>
       <label class="field" id="ts-field"><span class="lbl" data-i18n="time_scale">Speed-up (fake only)</span><input type="number" id="m-ts" min="1" max="5000" step="1"></label>
     </div>
-    <span class="small muted" data-i18n="data_port_note">The data port is the command port + 1 (ARDOP default 8515/8516).</span>
+    <span class="small muted" data-i18n="data_port_note">The data port is the command port + 1 (ARDOP default 8515/8516, VARA 8300/8301). Unregistered VARA versions are speed-limited.</span>
   </fieldset>
   <fieldset><legend class="lbl" data-i18n="control">Channel control (two one-way channels)</legend>
     <label class="field"><span class="lbl" data-i18n="ctl_type">How</span>
