@@ -19,6 +19,9 @@
 
 * **Total latency WGN: 630 samples (14.3 ms):** 3 blocks of graph latency (input LP, delayI, i2s output)
   plus 1 block of buffering, LP group delay 59.5 and I delay 59.
+* **SNR calibration point:** the firmware sets the gains from the target SNR only, so the actual SNR depends on the
+  input level. In WGN mode the measured SNR equals the target at an input RMS of about −12.7 dBFS (3 kHz) or
+  −10.4 dBFS (6 kHz), input gain step 1.
 * **Offset branch** (up/downmix ×2.0819) and direct branch (×0.5) have the same level at 1500 Hz
   (< 0.5 dB difference).
 * **Mean channel power multipath vs. WGN:** Σ E|c_k|² = 0.906 (2 paths) or 0.935 (4 paths), WGN

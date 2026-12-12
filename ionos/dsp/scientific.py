@@ -189,6 +189,7 @@ class ScientificEngine:
         self._cal_energy = 0.0
         self._cal_count = 0
         self._frame_energy, self._frame_fill = 0.0, 0
+        self.reset_meter()
         self._apply(cfg, initial=True)
         self.requested_generation += 1
         self.applied_generation = self.requested_generation
@@ -365,7 +366,20 @@ class ScientificEngine:
         self.clip_count += int(np.count_nonzero(np.abs(out) > 1.0))
         self._n += n
         self._last = {"signal": sig, "noise": noise}
+        self.meter["signal_energy"] += float(np.dot(sig, sig))
+        self.meter["noise_energy"] += float(np.dot(noise, noise))
         return np.stack([out * GAIN_LEVELS[cfg.ch1_out_level], out * GAIN_LEVELS[cfg.ch2_out_level]], axis=1)
+
+    def reset_meter(self) -> None:
+        """Clears the signal/noise energy meter (e.g. after a warm-up section)."""
+        self.meter = {"signal_energy": 0.0, "noise_energy": 0.0}
+
+    def measured_snr_db(self):
+        """SNR from the metered signal (after flat fade) and noise components, or None."""
+        s, n = self.meter["signal_energy"], self.meter["noise_energy"]
+        if s <= 0 or n <= 0:
+            return None
+        return 10 * math.log10(s / n)
 
     def last_components(self):
         """Signal and noise components of the last process() call (for measurements)."""

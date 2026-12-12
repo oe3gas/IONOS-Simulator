@@ -1,9 +1,10 @@
 # IONOS-Sim
 
 Software re-implementation of the IONOS HF channel simulator (firmware 2.06) for modem testing.
-Status: steps 1–3 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
+Status: steps 1–4 of the implementation plan (`docs/plan/implementation-plan.md`): the offline DSP cores
 in the profiles **IONOS Compatibility** (bit-level emulation of the Teensy firmware) and **Scientific Watterson**
-(physically normalized float64 model, see `docs/scientific-profile.md`). No audio devices, CLI, API or GUI yet.
+(physically normalized float64 model, see `docs/scientific-profile.md`), and the offline command line tool
+(`ionos render`, `ionos sweep`, see `docs/offline-cli.md`). No live audio, API or GUI yet.
 
 ## Installation (development)
 
@@ -15,7 +16,14 @@ python -m pytest -q
 IONOS_REF=/path/to/HFSimulator-master python -m pytest -q
 ```
 
-## Example
+## Command line
+
+```bash
+ionos render --input modem_tx.wav --output rx.wav --channel MPP --snr 10
+ionos sweep  --input modem_tx.wav --outdir results/ --snr -10:30:2 --channels WGN,MPG,MPP --seeds 1,2,3
+```
+
+## Python example
 
 ```python
 import numpy as np
@@ -47,6 +55,8 @@ Channels: WGN, MPG, MPM, MPP, MPD; 2/4 paths; 3000/6000 Hz; SNR −40…+40 dB; 
 * `ionos/dsp/compat.py`: firmware signal graph and control logic (Doppler, S:N, fade)
 * `ionos/dsp/scientific.py`: Scientific Watterson core; `ionos/dsp/channel.py`: engine factory
 * `ionos/dsp/constants.json`: coefficients from firmware and library (`tools/extract_constants.py`)
+* `ionos/dsp/resample.py`: stateful band-limited resampler
+* `ionos/offline/`: WAV I/O and the render/sweep runner; `ionos/cli.py`: command line
 * `ionos/control/models.py`: validated configuration
 * `docs/adr/0001-…`: architecture decisions; `docs/compat-deviations.md`: sources, measurements, known
   deviations
