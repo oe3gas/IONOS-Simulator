@@ -44,7 +44,7 @@ class ChannelControl:
 
     def levels(self, direction: str) -> dict:
         """RMS level at the simulator input and output in dBFS (None = no signal or not known)."""
-        return {"in_dbfs": None, "out_dbfs": None, "clipped": None}
+        return {"in_dbfs": None, "out_dbfs": None, "clipped": None, **{k: None for k in GLITCH_COUNTERS}}
 
     def describe(self) -> dict:
         return {"type": self.kind}
@@ -122,8 +122,15 @@ class LocalControl(ChannelControl):
     """Two live sessions in this process, one per direction, each with its own devices."""
     kind = "local"
 
+    # Both directions run in one Python process. Small blocks with "low" latency gave dropouts of up to
+    # half the samples in a VM (DSP load 3-4x real time, hundreds of xruns); 1024 / "high" gave none.
+    DEFAULT_BLOCK = 1024
+    DEFAULT_LATENCY = "high"
+
     def __init__(self, devices: Dict[str, dict], rate: int = 44100, allow_resample: bool = False,
-                 block_size: int = 256, backend_factory=None):
+                 block_size: int = DEFAULT_BLOCK, backend_factory=None, latency=DEFAULT_LATENCY):
+        if not (latency in ("low", "high") or (isinstance(latency, (int, float)) and 0 < latency <= 2)):
+            raise ConfigError("control: latency must be 'low', 'high' or seconds (0..2)")
         from ..api.session import LiveSession, StartParams
         self.params = {}
         for d in DIRECTIONS:
@@ -132,7 +139,7 @@ class LocalControl(ChannelControl):
                 raise ConfigError(f"control: devices.{d} needs 'input' and 'output'")
             self.params[d] = StartParams(input_device=dev["input"], output_device=dev["output"], rate=rate,
                                          block_size=block_size, routing="L",
-                                         allow_resample=allow_resample).validate()
+                                         allow_resample=allow_resample, latency=latency).validate()
         self.sessions = {d: LiveSession(backend_factory=backend_factory) for d in DIRECTIONS}
 
     def open(self) -> "LocalControl":
@@ -165,6 +172,7 @@ class LocalControl(ChannelControl):
 
     def describe(self) -> dict:
         return {"type": self.kind, "rate": self.params["a_to_b"].rate,
+                "block_size": self.params["a_to_b"].block_size, "latency": self.params["a_to_b"].latency,
                 **{d: {"input": p.input_device, "output": p.output_device} for d, p in self.params.items()}}
 
 
@@ -173,7 +181,13 @@ def _levels(tel: dict) -> dict:
         v = tel.get(key) or [None]
         return v[0] if isinstance(v, list) and v else None
     return {"in_dbfs": first("input_rms_dbfs"), "out_dbfs": first("output_rms_dbfs"),
-            "clipped": tel.get("clipped_samples")}
+            "clipped": tel.get("clipped_samples"),
+            **{k: tel.get(k) for k in GLITCH_COUNTERS}}
+
+
+# telemetry counters that mean lost or repaired audio (dropouts): a run with any of them is suspect
+GLITCH_COUNTERS = ("callback_xruns", "input_overflow_frames", "output_underflow_frames",
+                   "drift_dropped_frames", "drift_inserted_frames")
 
 
 def make_control(spec: dict, backend_factory=None) -> ChannelControl:
@@ -185,5 +199,7 @@ def make_control(spec: dict, backend_factory=None) -> ChannelControl:
     if kind == "local":
         return LocalControl(spec.get("devices", {}), rate=int(spec.get("rate", 44100)),
                             allow_resample=bool(spec.get("allow_resample", False)),
-                            block_size=int(spec.get("block_size", 256)), backend_factory=backend_factory)
+                            block_size=int(spec.get("block_size", LocalControl.DEFAULT_BLOCK)),
+                            latency=spec.get("latency", LocalControl.DEFAULT_LATENCY),
+                            backend_factory=backend_factory)
     raise ConfigError(f"control type must be http, local or fake, not {kind!r}")

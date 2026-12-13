@@ -140,10 +140,18 @@ class ArdopClient:
         except OSError as e:
             raise ModemError(f"{self.name}: TNC connection lost ({e})") from e
 
+    # ardopcf reads host data frames into an 8192-byte buffer and drops the data connection on a larger
+    # frame (TCPHostInterface.c); the TNC stays unusable until it is restarted. 4 KiB is safe for all.
+    DATA_FRAME_MAX = 4096
+
     def send_data(self, data: bytes) -> None:
-        for i in range(0, len(data), 0xFFFF):
-            part = data[i:i + 0xFFFF]
-            self._data.sendall(struct.pack(">H", len(part)) + part)
+        step = self.DATA_FRAME_MAX
+        try:
+            for i in range(0, len(data), step):
+                part = data[i:i + step]
+                self._data.sendall(struct.pack(">H", len(part)) + part)
+        except OSError as e:
+            raise ModemError(f"{self.name}: data connection lost ({e}); restart the TNC") from e
 
     def wait_for(self, keys, timeout: float) -> Optional[str]:
         """Waits for an asynchronous line starting with one of `keys`; returns it or None."""
