@@ -49,7 +49,16 @@ The SNR is set in the simulator bandwidth (default 3000 Hz, which is also the re
 
 Before the first run, a short calibration transfer at the highest SNR measures the peak level of both
 modems; the levels are stored in `calibration.json` and fixed for all runs. Keep the modem drive levels
-unchanged during a test. To give the levels yourself, set `signal_peak_dbfs` in the plan
+unchanged during a test.
+
+Leave headroom: the simulator adds noise and fading to the modem signal, so a modem that sends near full
+scale clips at the simulator output, and the far modem then fails to decode (ardopcf reports "input
+signal is probably clipping"). Set the modem TX level to a peak of about -12 dBFS. The calibration warns
+above -6 dBFS or when the simulator output clipped; the status line shows `CLIP n` and every result line
+has the clipped samples per direction as `clipped_samples`. After changing the level, start with a new
+output directory (or delete `calibration.json`). The calibration also stops with an error if its
+transfer at the highest SNR does not complete: then the set-up is broken (routing, dropouts, TNC) and
+every run would fail too, so nothing is saved. To give the levels yourself, set `signal_peak_dbfs` in the plan
 (`{"a_to_b": -6.0, "b_to_a": -6.0}`) or edit `calibration.json`.
 
 ## Set-up
@@ -89,6 +98,16 @@ resampled. Then:
 The full default plan (4 channels × 9 SNR values × 6 seeds = 216 runs) takes many hours in real time.
 Start with fewer seeds and channels.
 
+### Audio dropouts
+
+Lost audio makes a modem fail at any SNR, so the tool watches the simulator's dropout counters
+(PortAudio xruns, input overflow, output underflow, drift corrections) and stores how much each rose
+during a run as `audio_glitches` in the result line; the status line shows `DROP n` and the log warns
+that the run is suspect. With `"control": {"type": "local"}` both directions run in one Python
+process. In a VM, block size 256 with latency "low" lost up to half the samples; the defaults are
+therefore `"block_size": 1024` and `"latency": "high"` (both can be set in `control`, latency also in
+seconds). With `ionos serve`, choose block 1024 in the web GUI for the same reason.
+
 ### Linux: ALSA loopback instead of virtual cables
 
 Modems that exist only for Linux (for example Signum or opennmsmodem) can run in a Linux VM on a
@@ -105,11 +124,18 @@ devices in `~/.asoundrc` (modem TX mono, modem RX stereo, both 44100 Hz; the sim
 writes stereo):
 
 ```
-pcm.a_tx { type plug; slave { pcm "hw:4,0"; rate 44100; channels 1 } }
+pcm.a_tx { type plug; slave { pcm "hw:4,0"; rate 44100; channels 1 } ttable.0.0 0.25 }
 pcm.a_rx { type plug; slave { pcm "hw:7,1"; rate 44100; channels 2 } }
-pcm.b_tx { type plug; slave { pcm "hw:6,0"; rate 44100; channels 1 } }
+pcm.b_tx { type plug; slave { pcm "hw:6,0"; rate 44100; channels 1 } ttable.0.0 0.25 }
 pcm.b_rx { type plug; slave { pcm "hw:5,1"; rate 44100; channels 2 } }
 ```
+
+`ttable.0.0 0.25` takes the left channel of the modem at -12 dB; ardopcf sends near full scale otherwise.
+
+To see what a modem actually receives, insert a file plugin in front of its RX device, e.g.
+`pcm.b_rx_tap { type file; slave.pcm "b_rx"; file "/tmp/b_input.wav"; format "wav" }` and give the modem
+`b_rx_tap`. The file has the modem's own format (ardopcf: mono, 12 kHz) and its WAV header is only
+completed when the modem closes the device; read the raw data after the 44-byte header until then.
 
 Modem A then uses `a_rx`/`a_tx`, modem B `b_rx`/`b_tx` (ardopcf: `ardopcf 8515 a_rx a_tx`), and the plan
 uses `"control": {"type": "local", "devices": {"a_to_b": {"input": "hw:4,1", "output": "hw:5,0"},
@@ -157,6 +183,8 @@ open any sound card is enough:
   * `{"type": "local", "devices": {"a_to_b": {"input": "CABLE-A Output", "output": "CABLE-B Input"},
     "b_to_a": {...}}, "rate": 44100}`: two channels inside the test process; device names as listed by
     `ionos devices`. `"allow_resample": true` is needed if the devices do not run at 44100 Hz.
+    `"block_size"` (128, 256, 512, 1024; default 1024) and `"latency"` (`"low"`, `"high"` or seconds;
+    default `"high"`) set the audio buffers; see "Audio dropouts".
   * `{"type": "fake"}` with a modem `{"type": "fake", "time_scale": 200}`: no audio and no modem
     software; a built-in fake TNC pair speaks the ARDOP host protocol with an invented throughput
     curve, faster than real time. For trying the tool and for the automated tests only; its numbers
@@ -220,6 +248,7 @@ Command port: ASCII commands ending in CR (`INITIALIZE`, `MYCALL`, `PROTOCOLMODE
 `ARQTIMEOUT`, `LISTEN`, `ARQCALL`, `DISCONNECT`, `ABORT`, `PURGEBUFFER`, `VERSION`) and asynchronous
 messages (`CONNECTED <call> <bw>`, `DISCONNECTED`, `BUFFER <n>`, `NEWSTATE`, `STATUS ...`). Data port:
 host → TNC frames are a 2-byte big-endian length and the data; TNC → host frames are a 2-byte length,
-a 3-character type (`ARQ`, `FEC`, `IDF`, `ERR`) and the data. Reference: the ARDOP TNC Host Mode
-Interface Specification (Winlink) and the wl2k-go implementation. Not yet tested against a real ARDOP
-build; please report differences.
+a 3-character type (`ARQ`, `FEC`, `IDF`, `ERR`) and the data. The tool sends data in frames of at
+most 4096 bytes: ardopcf reads host frames into an 8192-byte buffer and drops the data connection on a
+larger one, after which the TNC must be restarted. Reference: the ARDOP TNC Host Mode Interface
+Specification (Winlink) and the wl2k-go implementation. Tested with ardopcf on Linux (ALSA loopback).

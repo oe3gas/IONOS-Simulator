@@ -196,3 +196,103 @@ def test_runner_refuses_results_of_another_modem_type(tmp_path):
     from ionos.lab.ardop import ModemError
     with pytest.raises(ModemError, match="new output directory"):
         Runner(real, tmp_path, control=FakeControl(), log=lambda s: None).run()
+
+
+def test_calibration_warns_about_hot_modem_levels(tmp_path):
+    class HotControl(FakeControl):
+        def status(self, direction):
+            return {**super().status(direction), "p_ref_dbfs": -3.5}     # modem peak about -0.5 dBFS
+    plan = fake_plan(channels=["WGN"], seeds=[1], snr_db=[30])
+    lines = []
+    assert Runner(plan, tmp_path, control=HotControl(), log=lines.append).run() == 1
+    assert any(x.startswith("WARNING: modem drive level too high") for x in lines)
+    lines.clear()
+    assert Runner(plan, tmp_path / "ok", control=FakeControl(), log=lines.append).run() == 1
+    assert not any("WARNING" in x for x in lines)
+    row = json.loads((tmp_path / "ok" / RESULTS).read_text().splitlines()[0])
+    assert row["clipped_samples"] == {"a_to_b": None, "b_to_a": None}
+
+
+def test_status_text_shows_clipping():
+    from ionos.lab.runner import status_text
+    info = {"phase": "transfer", "elapsed_s": 3.0, "limit_s": 30.0, "bytes_rx": 0, "bytes_total": 10,
+            "ptt": {}, "clipped": {"a_to_b": 120, "b_to_a": 0}}
+    text = status_text(info, {})
+    assert "A->B in   ---  out   ---  dBFS CLIP 120" in text and text.count("CLIP") == 1
+
+
+class _GlitchControl(FakeControl):
+    """FakeControl whose dropout counters rise by 7 xruns on every status read of A->B."""
+    def __init__(self):
+        super().__init__()
+        self.xruns = 0
+
+    def levels(self, direction):
+        lv = super().levels(direction)
+        if direction == "a_to_b":
+            self.xruns += 7
+            lv["callback_xruns"] = self.xruns
+            lv["output_underflow_frames"] = 0
+        return lv
+
+
+def test_runner_records_audio_dropouts_per_run(tmp_path):
+    plan = fake_plan(channels=["WGN"], seeds=[1], snr_db=[30])
+    lines, shown = [], []
+    assert Runner(plan, tmp_path, control=_GlitchControl(), log=lines.append, live=shown.append).run() == 1
+    row = json.loads((tmp_path / RESULTS).read_text().splitlines()[0])
+    g = row["audio_glitches"]
+    assert g["a_to_b"]["callback_xruns"] > 0 and g["a_to_b"]["output_underflow_frames"] == 0
+    assert g["b_to_a"]["callback_xruns"] is None
+    assert any("audio dropouts" in x and "suspect" in x for x in lines)
+    assert any("DROP" in x for x in shown if x)
+    cal = json.loads((tmp_path / "calibration.json").read_text())
+    assert cal["audio_glitches"]["a_to_b"]["callback_xruns"] > 0
+    # without dropouts: no warning
+    lines.clear()
+    assert Runner(plan, tmp_path / "ok", control=FakeControl(), log=lines.append).run() == 1
+    assert not any("dropouts" in x for x in lines)
+
+
+def test_calibration_fails_when_its_transfer_fails(tmp_path):
+    from ionos.lab.ardop import ModemError
+    plan = fake_plan(channels=["WGN"], seeds=[1], snr_db=[-20], payload_bytes={"-20": 256})
+    with pytest.raises(ModemError, match="did not complete"):
+        Runner(plan, tmp_path, log=lambda s: None).run()
+    assert not (tmp_path / "calibration.json").exists()
+    assert not (tmp_path / RESULTS).exists()
+
+
+def test_ardop_data_frames_fit_the_tnc_buffer():
+    import struct
+
+    class Sock:
+        def __init__(self):
+            self.frames = []
+
+        def sendall(self, b):
+            self.frames.append(b)
+
+    c = ArdopClient("127.0.0.1", 1, 2, name="A")
+    c._data = Sock()
+    c.send_data(bytes(10000))
+    sizes = [struct.unpack(">H", f[:2])[0] for f in c._data.frames]
+    assert sizes == [4096, 4096, 1808] and all(len(f) == s + 2 for f, s in zip(c._data.frames, sizes))
+
+    class Broken:
+        def sendall(self, b):
+            raise ConnectionResetError("reset")
+    from ionos.lab.ardop import ModemError
+    c._data = Broken()
+    with pytest.raises(ModemError, match="restart the TNC"):
+        c.send_data(b"x")
+
+
+def test_local_control_defaults_to_large_blocks():
+    dev = {d: {"input": "simulated", "output": "simulated"} for d in ("a_to_b", "b_to_a")}
+    desc = make_control({"type": "local", "devices": dev}).describe()
+    assert desc["block_size"] == 1024 and desc["latency"] == "high"
+    assert make_control({"type": "local", "devices": dev, "block_size": 256,
+                         "latency": "low"}).describe()["block_size"] == 256
+    with pytest.raises(ConfigError, match="latency"):
+        make_control({"type": "local", "devices": dev, "latency": "fast"})

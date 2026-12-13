@@ -21,11 +21,14 @@ from typing import Callable, Dict, List, Optional
 from ..control.standards import snr_ref_3khz
 from .ardop import ArdopClient, ModemError
 from .vara import VaraClient
-from .control import DIRECTIONS, ChannelControl, FakeControl, make_control
+from .control import DIRECTIONS, GLITCH_COUNTERS, ChannelControl, FakeControl, make_control
 from .plan import ModemSpec, TestPlan
+
+COUNTERS = ("clipped",) + GLITCH_COUNTERS
 
 RESULTS = "results.jsonl"
 CALIBRATION = "calibration.json"
+HOT_PEAK_DBFS = -6.0          # calibration warns above this modem peak level (no headroom for noise)
 PEAK_FROM_PREF_DB = 3.0103   # signal_peak_dbfs = p_ref_dbfs + 3.01 (p_ref = A_peak^2 / 2)
 
 
@@ -53,8 +56,13 @@ def status_text(info: dict, levels: Dict[str, dict], width: int = 20) -> str:
     n = int(round(frac * width))
     bar = "[" + "#" * n + "-" * (width - n) + "]"
     ptt = info.get("ptt") or {}
-    lv = " | ".join(f"{label} in {_db((levels.get(d) or {}).get('in_dbfs'))} out {_db((levels.get(d) or {}).get('out_dbfs'))} dBFS"
-                    for d, label in (("a_to_b", "A->B"), ("b_to_a", "B->A")))
+    def one(d, label):
+        lv_d = levels.get(d) or {}
+        clip = (info.get("clipped") or {}).get(d)
+        drop = (info.get("glitches") or {}).get(d)
+        return (f"{label} in {_db(lv_d.get('in_dbfs'))} out {_db(lv_d.get('out_dbfs'))} dBFS"
+                + (f" CLIP {clip}" if clip else "") + (f" DROP {drop}" if drop else ""))
+    lv = " | ".join(one(d, label) for d, label in (("a_to_b", "A->B"), ("b_to_a", "B->A")))
     return (f"{info['phase']:<10} {bar} {what} {info['elapsed_s']:.0f} s | "
             f"tx A {ptt.get('a', 0)}x B {ptt.get('b', 0)}x | {lv}")
 
@@ -209,6 +217,7 @@ class Runner:
         self._fakes: List[object] = []
         self.stop_requested = False     # set from another thread; checked between runs
         self.live = live                # status line writer (CLI); the GUI reads progress["status"]
+        self._clip_start: Optional[Dict[str, Optional[int]]] = None
         self.progress = {"done": 0, "total": 0, "recorded": 0, "current": None, "status": None}
 
     # ------------------------------------------------------------ results
@@ -249,11 +258,36 @@ class Runner:
                     f"bandwidth {r.get('modem_bandwidth')!r}, but the plan has type {typ!r}, bandwidth {bw!r}. "
                     "Use a new output directory (or delete the old results).")
 
+    def _counters(self) -> Dict[str, Dict[str, Optional[int]]]:
+        """Clipped samples and dropout counters per direction (None = not known)."""
+        try:
+            lv = {d: self.control.levels(d) for d in DIRECTIONS}
+        except Exception:   # a status read must never stop a run
+            lv = {}
+        return {d: {k: (lv.get(d) or {}).get(k) for k in COUNTERS} for d in DIRECTIONS}
+
+    @staticmethod
+    def _delta(start: Optional[dict], now: dict) -> Dict[str, Dict[str, Optional[int]]]:
+        out = {}
+        for d in DIRECTIONS:
+            s0 = (start or {}).get(d) or {}
+            out[d] = {k: (now[d][k] - s0[k]) if now[d].get(k) is not None and s0.get(k) is not None else None
+                      for k in COUNTERS}
+        return out
+
+    def _since(self, start) -> Dict[str, Dict[str, Optional[int]]]:
+        return self._delta(start, self._counters())
+
     def _status(self, info: dict) -> None:
         try:
             levels = {d: self.control.levels(d) for d in DIRECTIONS}
         except Exception:   # a status read must never stop a run
             levels = {}
+        if self._clip_start is not None:
+            now = {d: {k: (levels.get(d) or {}).get(k) for k in COUNTERS} for d in DIRECTIONS}
+            delta = self._delta(self._clip_start, now)
+            info = {**info, "clipped": {d: delta[d]["clipped"] for d in DIRECTIONS},
+                    "glitches": {d: _glitch_sum(delta[d]) for d in DIRECTIONS}}
         text = status_text(info, levels)
         self.progress["status"] = {**info, "levels": levels, "text": text}
         if self.live:
@@ -300,7 +334,11 @@ class Runner:
         p = self.plan
         self.log("calibrating the peak level of both modems (short transfer at the highest SNR) ...")
         self._configure(p.channels[0], max(p.snr_db), p.seeds[0])
+        self._clip_start = self._counters()
         res = pair.run_transfer(payload(1024, 0), p.connect_timeout_s, p.run_timeout(1024), progress=self._status)
+        delta = self._since(self._clip_start)
+        clipped = {d: delta[d]["clipped"] for d in DIRECTIONS}
+        glitches = {d: _glitch_sum(delta[d]) for d in DIRECTIONS}
         self._end_status()
         peak = {}
         for d in DIRECTIONS:
@@ -309,9 +347,27 @@ class Runner:
                 raise ModemError(f"calibration failed: no signal seen on {d} ({res['outcome']}: {res['message']}). "
                                  "Check the audio routing between modems and simulator.")
             peak[d] = round(st["p_ref_dbfs"] + PEAK_FROM_PREF_DB, 2)
+        if res["outcome"] != "ok" or not res.get("complete"):
+            # The peak levels may be fine, but a failed transfer at the best SNR means the setup is broken
+            # (dropouts, routing, TNC). Every run after it would fail too, so stop here.
+            raise ModemError(f"calibration failed: the transfer at {max(p.snr_db):+g} dB did not complete "
+                             f"({res['outcome']}: {res.get('message')}; measured peaks {peak} dBFS"
+                             + (f"; audio dropouts {glitches}" if any(glitches.values()) else "")
+                             + "). Nothing was saved; fix the setup and start again.")
+        if any(glitches.values()):
+            self.log(f"WARNING: audio dropouts during calibration {glitches} (xruns, overflow, underflow, "
+                     "drift corrections). Use a larger block size / latency 'high', or fewer processes.")
+        hot = {d: v for d, v in peak.items() if v > HOT_PEAK_DBFS}
+        if hot or any(clipped.values()):
+            # Not fatal: the levels are what the modems send. But the simulator adds noise and fading on
+            # top, so a modem near full scale clips at the simulator output and the far modem fails.
+            self.log(f"WARNING: modem drive level too high (peak {hot or peak} dBFS"
+                     + (f", clipped samples {clipped}" if any(clipped.values()) else "")
+                     + f"). Lower the modem TX level to a peak of about -12 dBFS (at most {HOT_PEAK_DBFS:g} dBFS), "
+                     "then start again with a new output directory.")
         self.peak = peak
-        f.write_text(json.dumps({"signal_peak_dbfs": peak, "measured_at": _now(), "transfer": res}, indent=2),
-                     encoding="utf-8")
+        f.write_text(json.dumps({"signal_peak_dbfs": peak, "measured_at": _now(), "transfer": res,
+                                 "clipped_samples": clipped, "audio_glitches": delta}, indent=2), encoding="utf-8")
         self.log(f"peak levels: {peak} (saved to {CALIBRATION})")
 
     # ------------------------------------------------------------ main loop
@@ -358,8 +414,12 @@ class Runner:
         p = self.plan
         self._configure(r["channel"], r["snr_db"], r["seed"])
         started = _now()
+        self._clip_start = self._counters()
         res = pair.run_transfer(payload(r["payload_bytes"], r["seed"]), p.connect_timeout_s,
                                 p.run_timeout(r["payload_bytes"]), progress=self._status)
+        delta = self._since(self._clip_start)
+        clipped = {d: delta[d]["clipped"] for d in DIRECTIONS}
+        glitches = {d: _glitch_sum(delta[d]) for d in DIRECTIONS}
         self._end_status()
         st = {d: self.control.status(d) for d in DIRECTIONS}
         row = {**r, **res, "started_at": started, "modem_type": spec.type, "modem_version": pair.version,
@@ -369,12 +429,21 @@ class Runner:
                "seed_b_to_a": r["seed"] + p.reverse_seed_offset,
                "signal_peak_dbfs": self.peak,
                "snr_measured_db": {d: st[d].get("snr_measured_db") for d in DIRECTIONS},
+               "clipped_samples": clipped,
+               "audio_glitches": {d: {k: delta[d][k] for k in GLITCH_COUNTERS} for d in DIRECTIONS},
                "bytes_per_min": round(res["bytes_delivered"] * 60 / res["session_s"], 1)
                if res["complete"] and res["session_s"] else 0.0}
         self._append(row)
         self.log(f"[{i + 1:>4}/{total}] {r['modem']} {r['channel']} {r['snr_db']:+g} dB seed {r['seed']}: "
                  f"{res['outcome']}, {res['bytes_delivered']}/{r['payload_bytes']} B in {res['session_s']:.1f} s"
-                 + (f" = {row['bytes_per_min']:.0f} B/min" if res["complete"] else ""))
+                 + (f" = {row['bytes_per_min']:.0f} B/min" if res["complete"] else "")
+                 + (f" (simulator output clipped: {clipped})" if any(clipped.values()) else "")
+                 + (f" WARNING: audio dropouts {glitches}, run is suspect" if any(glitches.values()) else ""))
+
+
+def _glitch_sum(d: dict) -> Optional[int]:
+    vals = [d.get(k) for k in GLITCH_COUNTERS if d.get(k) is not None]
+    return sum(vals) if vals else None
 
 
 def _now() -> str:
